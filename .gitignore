@@ -1,0 +1,25 @@
+# ---- 构建产物（843 MB，绝对不能进仓库）----
+build/
+out/
+cmake-build-*/
+
+# ---- Visual Studio ----
+.vs/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+*.ipch
+*.aps
+UserSettings/
+
+# ---- cocos2d-x 生成物 ----
+cocos2d/
+publish/
+
+# ---- 系统 ----
+Thumbs.db
+Desktop.ini
+.DS_Store

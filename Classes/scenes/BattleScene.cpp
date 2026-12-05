@@ -1,0 +1,1180 @@
+#include "scenes/BattleScene.h"
+#include "scenes/MapScene.h"
+#include "scenes/RewardScene.h"
+#include "scenes/RunContext.h"
+#include "scenes/StartScene.h"
+#include "ui/CardView.h"
+#include "ui/UIKit.h"
+
+#include "core/Economy.h"
+#include "core/MapData.h"
+#include "core/RelicTable.h"
+#include "ui/RelicBar.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <new>
+
+USING_NS_CC;
+
+namespace {
+
+const float kCardWidth = 138.0f;
+const float kCardHeight = 186.0f;
+const float kCardSpacing = 148.0f;
+const float kHandY = 118.0f;
+
+const float kFoeWidth = 168.0f;
+const float kFoeHeight = 160.0f;
+const float kFoeSpacing = 196.0f;
+const float kFoeY = 452.0f;
+
+const Color4F kFoeFillAlive(0.10f, 0.09f, 0.11f, 1.0f);
+const Color4F kFoeFillDead(0.06f, 0.06f, 0.07f, 1.0f);
+const Color4F kFoeBorderAlive(0.42f, 0.26f, 0.28f, 1.0f);
+const Color4F kFoeBorderDead(0.17f, 0.17f, 0.19f, 1.0f);
+const Color4F kFoeBorderTarget(0.38f, 0.86f, 0.96f, 1.0f);
+const Color4F kFoeBorderStun(0.62f, 0.48f, 0.86f, 1.0f);
+
+}
+
+BattleScene* BattleScene::create(int nodeIndex) {
+    BattleScene* ret = new (std::nothrow) BattleScene();
+    if (ret && ret->init(nodeIndex)) {
+        ret->autorelease();
+        return ret;
+    }
+    delete ret;
+    return nullptr;
+}
+
+bool BattleScene::init(int nodeIndex) {
+    if (!Scene::init()) {
+        return false;
+    }
+
+    const std::vector<ht::MapNode>& nodes = ht::mapNodes();
+    if (nodeIndex < 0 || nodeIndex >= static_cast<int>(nodes.size())) {
+        return false;
+    }
+
+    const ht::MapNode& node = nodes[nodeIndex];
+    _nodeIndex = nodeIndex;
+    _depth = node.row + 1;   // 行号从 0 起，显示给人看的层数从 1 起
+    _nodeName = node.name;
+
+    _visible = Director::getInstance()->getVisibleSize();
+    _origin = Director::getInstance()->getVisibleOrigin();
+    _center.set(_origin.x + _visible.width * 0.5f,
+                _origin.y + _visible.height * 0.5f);
+
+    // 拿跑图层的血量上限和牌组，但战斗内部的牌序、手牌、能量全部重新生成。
+    ht::RunState fallback = ht::RunState::newRun(1u);
+    const ht::RunState& run = RunContext::hasRun() ? RunContext::run() : fallback;
+
+    const std::uint32_t seed = run.seed()
+        + static_cast<std::uint32_t>(nodeIndex + 1) * 7919u;
+
+    _battle.reset(new ht::Battle(run.maxHp(), run.deck(),
+                                 ht::buildRelicMods(run.relics()), seed));
+    _battle->setPlayerHp(run.hp());
+    for (const ht::FoeSpec& foe : node.foes) {
+        _battle->addEnemy(foe.name, foe.name, foe.hp, foe.attack, foe.guard, foe.cycle,
+                          foe.bar);
+    }
+    _battle->startBattle();
+    _battle->clearEvents();
+
+    buildFrame();
+    buildFoes();
+    buildRelics();
+    refreshStatus();
+    refreshFoes();
+    rebuildHand();
+
+    return true;
+}
+
+void BattleScene::buildFrame() {
+    auto* bg = LayerColor::create(Color4B(9, 10, 13, 255));
+    bg->setContentSize(_visible);
+    addChild(bg, -10);
+
+    const float top = _origin.y + _visible.height;
+
+    _retreatButton = UIKit::textButton("撤离", Size(110.0f, 50.0f), [this]() {
+        onRetreatClicked();
+    });
+    _retreatButton->setPosition(Vec2(_origin.x + 85.0f, top - 46.0f));
+    addChild(_retreatButton, 20);
+
+    auto* nodeLabel = UIKit::label(
+        StringUtils::format("%s　·　深度 %d", _nodeName.c_str(), _depth), 26,
+        Color3B(118, 136, 158));
+    nodeLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
+    nodeLabel->setPosition(Vec2(_origin.x + 176.0f, top - 46.0f));
+    addChild(nodeLabel, 5);
+
+    _turnLabel = UIKit::label("", 22, Color3B(120, 132, 150));
+    _turnLabel->setPosition(Vec2(_center.x + 250.0f, top - 46.0f));
+    addChild(_turnLabel, 5);
+
+    _hpLabel = UIKit::label("", 28, Color3B(232, 236, 244));
+    _hpLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
+    _hpLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 570.0f));
+    addChild(_hpLabel, 5);
+
+    _blockLabel = UIKit::label("", 22, Color3B(126, 194, 232));
+    _blockLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
+    _blockLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 528.0f));
+    addChild(_blockLabel, 5);
+
+    _energyLabel = UIKit::label("", 24, Color3B(226, 198, 128));
+    _energyLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
+    _energyLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 486.0f));
+    addChild(_energyLabel, 5);
+
+    _pileLabel = UIKit::label("", 20, Color3B(104, 116, 132));
+    _pileLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
+    _pileLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 40.0f));
+    addChild(_pileLabel, 5);
+
+    // 连击叠层。排在遗物栏下面：它是遗物给的效果，读起来是「这件东西现在到几层了」。
+    _comboLabel = UIKit::label("", 20, Color3B(232, 176, 108));
+    _comboLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
+    _comboLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 404.0f));
+    _comboLabel->setVisible(false);
+    addChild(_comboLabel, 5);
+
+    // 本场结算次数（挽昼）。和连击层并排但不同行：一个角色只可能有一种，
+    // 分开摆是为了将来真有双流派时也不会叠在一起。
+    _emberLabel = UIKit::label("", 20, Color3B(226, 138, 86));
+    _emberLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
+    _emberLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 372.0f));
+    _emberLabel->setVisible(false);
+    addChild(_emberLabel, 5);
+
+    _hintLabel = UIKit::label("", 21, Color3B(120, 214, 232));
+    _hintLabel->setPosition(Vec2(_center.x, _origin.y + 262.0f));
+    _hintLabel->setVisible(false);
+    addChild(_hintLabel, 30);
+
+    auto* endTurn = UIKit::textButton("结束回合", Size(178.0f, 62.0f), [this]() {
+        onEndTurn();
+    });
+    endTurn->setPosition(Vec2(_origin.x + _visible.width - 132.0f, kHandY));
+    addChild(endTurn, 20);
+
+    _resultLabel = UIKit::label("", 54, Color3B(240, 240, 240));
+    _resultLabel->setPosition(Vec2(_center.x, _origin.y + 320.0f));
+    _resultLabel->setVisible(false);
+    addChild(_resultLabel, 200);
+
+    _resultSubLabel = UIKit::label("", 22, Color3B(150, 150, 150));
+    _resultSubLabel->setPosition(Vec2(_center.x, _origin.y + 264.0f));
+    _resultSubLabel->setVisible(false);
+    addChild(_resultSubLabel, 200);
+}
+
+void BattleScene::buildRelics() {
+    if (!RunContext::hasRun()) {
+        return;
+    }
+
+    const std::vector<std::string>& owned = RunContext::run().relics();
+    if (owned.empty()) {
+        return;
+    }
+
+    // 排在血条下面那片空白里。一件 28×28，横排最多八件 ——
+    // 一局最多拿到三件，实际用不到折行，所以先不写折行逻辑。
+    const float boxSize = 28.0f;
+    const float gap = 6.0f;
+    const float x = _origin.x + 60.0f;
+    const float y = _origin.y + 436.0f;
+
+    // 说明放在横条右边而不是下面：下面是手牌区，往上挤会把敌人推歪。
+    _relicTip = UIKit::label("", 17, Color3B(226, 200, 148));
+    _relicTip->setAnchorPoint(Vec2(0.0f, 0.5f));
+    _relicTip->setPosition(Vec2(x, y + boxSize * 0.5f));
+    addChild(_relicTip, 6);
+
+    Node* bar = RelicBar::create(owned, boxSize, gap,
+        [this](const ht::RelicDef* relic) {
+            if (_relicTip == nullptr) {
+                return;
+            }
+            if (relic == nullptr) {
+                _relicTip->setString("");
+                return;
+            }
+            _relicTip->setString(StringUtils::format(
+                "%s　·　%s", relic->name.c_str(), relic->text.c_str()));
+        });
+    if (bar == nullptr) {
+        return;
+    }
+    bar->setPosition(Vec2(x, y));
+    addChild(bar, 5);
+
+    _relicTip->setPosition(Vec2(x + bar->getContentSize().width + 16.0f,
+                                y + boxSize * 0.5f));
+}
+
+void BattleScene::buildFoes() {
+    const std::vector<ht::EnemyState>& foes = _battle->enemies();
+    const int count = static_cast<int>(foes.size());
+    if (count == 0) {
+        return;
+    }
+
+    // 敌人整体偏右：左边留给玩家血量和「谁来打」的空白，
+    // 视觉上读起来就是「你在这头，它们在那头」。
+    const float centerX = _center.x + 170.0f;
+    const float startX = centerX - (count - 1) * kFoeSpacing * 0.5f;
+
+    for (int i = 0; i < count; ++i) {
+        FoeView view;
+
+        view.root = Node::create();
+        view.root->setContentSize(Size(kFoeWidth, kFoeHeight));
+        view.root->setAnchorPoint(Vec2(0.5f, 0.5f));
+        view.root->setPosition(Vec2(startX + i * kFoeSpacing, kFoeY));
+        addChild(view.root, 5);
+
+        view.frame = DrawNode::create();
+        view.root->addChild(view.frame, 0);
+
+        view.intentLabel = UIKit::label("", 22, Color3B(232, 186, 120));
+        view.intentLabel->setPosition(Vec2(kFoeWidth * 0.5f, 178.0f));
+        view.root->addChild(view.intentLabel, 2);
+
+        view.nameLabel = UIKit::label("", 23, Color3B(228, 208, 212));
+        view.nameLabel->setPosition(Vec2(kFoeWidth * 0.5f, 134.0f));
+        view.root->addChild(view.nameLabel, 2);
+
+        view.hpLabel = UIKit::label("", 20, Color3B(210, 160, 160));
+        view.hpLabel->setPosition(Vec2(kFoeWidth * 0.5f, 108.0f));
+        view.root->addChild(view.hpLabel, 2);
+
+        view.stateLabel = UIKit::label("", 18, Color3B(196, 176, 132));
+        // 60 而不是 66：失衡条画在 76~82，状态行再往上顶就会压到条上。
+        view.stateLabel->setPosition(Vec2(kFoeWidth * 0.5f, 58.0f));
+        view.root->addChild(view.stateLabel, 2);
+
+        view.previewLabel = UIKit::label("", 20, Color3B(238, 120, 120));
+        view.previewLabel->setPosition(Vec2(kFoeWidth * 0.5f, 36.0f));
+        view.previewLabel->setVisible(false);
+        view.root->addChild(view.previewLabel, 3);
+
+        // 触摸只在「等选目标」时生效，其余时候不接管事件，
+        // 免得以后在上面加别的交互时被这层挡住。
+        Node* root = view.root;
+        auto* listener = EventListenerTouchOneByOne::create();
+        listener->setSwallowTouches(true);
+
+        listener->onTouchBegan = [this, i, root](Touch* touch, Event*) {
+            if (_pendingCard < 0 || _busy || _ended) {
+                return false;
+            }
+            const std::vector<ht::EnemyState>& foesNow = _battle->enemies();
+            if (i >= static_cast<int>(foesNow.size()) || !foesNow[i].alive) {
+                return false;
+            }
+            const Vec2 local = root->convertToNodeSpace(touch->getLocation());
+            return Rect(0.0f, 0.0f, kFoeWidth, kFoeHeight).containsPoint(local);
+        };
+        listener->onTouchEnded = [this, i](Touch*, Event*) {
+            onEnemyClicked(i);
+        };
+        Director::getInstance()->getEventDispatcher()
+            ->addEventListenerWithSceneGraphPriority(listener, root);
+
+        _foeViews.push_back(view);
+    }
+}
+
+Node* BattleScene::createCardNode(const ht::CardDef& card, int index) {
+    // 实际费用，不是卡面费用：晦尽每结算一次降 1 费。
+    // 「打不打得出来」和「卡面角标写几」必须是同一个数，否则玩家会以为系统扣错了。
+    const int cost = _battle->effectiveCost(card);
+    const bool affordable = cost <= _battle->energy();
+
+    // 卡面（底盘、品质色带、费用、正文、字母）统一由 CardView 画，
+    // 战斗和奖励界面用的是同一份代码，所以调一次配色两边一起变。
+    Node* node = CardView::create(card, Size(kCardWidth, kCardHeight), !affordable, cost);
+    node->setAnchorPoint(Vec2(0.5f, 0.5f));
+
+    auto* listener = EventListenerTouchOneByOne::create();
+    listener->setSwallowTouches(true);
+
+    listener->onTouchBegan = [node](Touch* touch, Event*) {
+        const Vec2 local = node->convertToNodeSpace(touch->getLocation());
+        if (!Rect(0.0f, 0.0f, kCardWidth, kCardHeight).containsPoint(local)) {
+            return false;
+        }
+        node->setScale(1.03f);
+        return true;
+    };
+    listener->onTouchEnded = [this, node, index](Touch* touch, Event*) {
+        node->setScale(1.0f);
+        const Vec2 local = node->convertToNodeSpace(touch->getLocation());
+        if (Rect(0.0f, 0.0f, kCardWidth, kCardHeight).containsPoint(local)) {
+            onCardClicked(index);
+        }
+        // 结算中的卡正在做「往上飘」的补间，这时候重置它的位置会打架，
+        // 所以只在没结算的时候把视觉拉回正确状态。
+        if (!_busy) {
+            applyTargetingVisuals();
+        }
+    };
+    listener->onTouchCancelled = [node](Touch*, Event*) {
+        node->setScale(1.0f);
+    };
+
+    Director::getInstance()->getEventDispatcher()
+        ->addEventListenerWithSceneGraphPriority(listener, node);
+
+    return node;
+}
+
+void BattleScene::rebuildHand() {
+    for (Node* node : _cardNodes) {
+        node->removeFromParent();
+    }
+    _cardNodes.clear();
+    _pendingCard = -1;
+
+    const std::vector<ht::CardDef>& hand = _battle->hand();
+    for (int i = 0; i < static_cast<int>(hand.size()); ++i) {
+        Node* node = createCardNode(hand[i], i);
+        addChild(node, 10);
+        _cardNodes.push_back(node);
+    }
+
+    layoutHand();
+}
+
+void BattleScene::layoutHand() {
+    const int count = static_cast<int>(_cardNodes.size());
+    if (count == 0) {
+        return;
+    }
+
+    const float total = (count - 1) * kCardSpacing;
+    const float startX = _center.x - total * 0.5f;
+
+    for (int i = 0; i < count; ++i) {
+        _cardNodes[i]->setPosition(Vec2(startX + i * kCardSpacing, kHandY));
+    }
+
+    applyTargetingVisuals();
+}
+
+void BattleScene::applyTargetingVisuals() {
+    for (int i = 0; i < static_cast<int>(_cardNodes.size()); ++i) {
+        Node* node = _cardNodes[i];
+        const bool picked = (i == _pendingCard);
+        node->setPositionY(kHandY + (picked ? 34.0f : 0.0f));
+        node->setScale(picked ? 1.06f : 1.0f);
+        node->setLocalZOrder(picked ? 12 : 10);
+    }
+}
+
+void BattleScene::refreshStatus() {
+    _hpLabel->setString(StringUtils::format("HP %d / %d",
+                                            _battle->playerHp(),
+                                            _battle->playerMaxHp()));
+    _blockLabel->setString(StringUtils::format("护盾 %d", _battle->playerBlock()));
+    _energyLabel->setString(StringUtils::format("能量 %d / %d",
+                                                _battle->energy(),
+                                                _battle->energyPerTurn()));
+    _pileLabel->setString(StringUtils::format("牌库 %d    弃牌 %d",
+                                              _battle->drawPileSize(),
+                                              _battle->discardPileSize()));
+    _turnLabel->setString(StringUtils::format("第 %d 回合", _battle->turn()));
+
+    // 云霓孤光的层数。0 层（没这件音擎，或者还没打过连击牌）时整行不出现 ——
+    // 一片「连击 +0」只会让人以为机制在跑但没生效。
+    const int ramp = _battle->comboRamp();
+    if (_comboLabel != nullptr) {
+        _comboLabel->setVisible(ramp > 0);
+        if (ramp > 0) {
+            _comboLabel->setString(StringUtils::format("连击每段 +%d", ramp));
+        }
+    }
+
+    // 本场结算次数。它是挽昼的第二条资源条 —— 永昼之炬的伤害、长暗终焉的护盾、
+    // 晦尽的费用全挂在它上面，而它不在任何一根条上。
+    // 不写出来的话，玩家只能靠伤害数字反推自己收了几口，那是猜谜。
+    // 0 次时整行不出现，理由和上面那行一样。
+    const int bursts = _battle->emberBursts();
+    if (_emberLabel != nullptr) {
+        _emberLabel->setVisible(bursts > 0);
+        if (bursts > 0) {
+            _emberLabel->setString(StringUtils::format("烬痕结算 ×%d", bursts));
+        }
+    }
+}
+
+void BattleScene::drawFoeFrame(FoeView& view, const ht::EnemyState& foe, bool targetable) {
+    view.frame->clear();
+
+    Color4F fill = foe.alive ? kFoeFillAlive : kFoeFillDead;
+    Color4F border = foe.alive ? kFoeBorderAlive : kFoeBorderDead;
+    if (foe.alive && targetable) {
+        border = kFoeBorderTarget;
+    } else if (foe.alive && foe.isStunned()) {
+        border = kFoeBorderStun;
+    }
+
+    const Vec2 bl(0.0f, 0.0f);
+    const Vec2 tr(kFoeWidth, kFoeHeight);
+    view.frame->drawSolidRect(bl, tr, fill);
+    view.frame->drawRect(bl, tr, border);
+
+    // HP 条：宽度固定，长度按比例，永远在同一位置，方便一眼扫过三个敌人比较。
+    const float barL = 18.0f;
+    const float barR = kFoeWidth - 18.0f;
+    const float barB = 86.0f;
+    const float barT = 96.0f;
+
+    view.frame->drawSolidRect(Vec2(barL, barB), Vec2(barR, barT),
+                              Color4F(0.05f, 0.05f, 0.06f, 1.0f));
+
+    if (foe.maxHp > 0 && foe.hp > 0) {
+        const float ratio = static_cast<float>(foe.hp) / static_cast<float>(foe.maxHp);
+        view.frame->drawSolidRect(Vec2(barL, barB),
+                                  Vec2(barL + (barR - barL) * ratio, barT),
+                                  Color4F(0.74f, 0.26f, 0.28f, 1.0f));
+    }
+
+    // 第二条资源条：紧贴 HP 条下方，故意做细一半 —— 它是「积蓄」不是「生命」，
+    // 两条一样粗的话，打失衡流的人会一直以为敌人在掉血。
+    //
+    // 画哪一条由本场流派决定。一个角色只有一套玩法，同时挂两条只会让人读不懂：
+    // 烬痕流里那条失衡条永远是空的，玩家会以为自己的牌没生效。
+    //
+    // 连击流派连底槽都不画。它的段数是玩家侧的即时结算，不在敌人身上累积任何东西；
+    // 留一条永远空的凹槽比不画更糟 —— 玩家会一直盯着它等它动，以为是没做完。
+    const float stB = 76.0f;
+    const float stT = 82.0f;
+    const bool showResourceBar = (_battle->focus() != ht::Keyword::Combo);
+    if (showResourceBar) {
+        view.frame->drawSolidRect(Vec2(barL, stB), Vec2(barR, stT),
+                                  Color4F(0.05f, 0.05f, 0.06f, 1.0f));
+    }
+
+    if (showResourceBar && foe.alive && _battle->focus() == ht::Keyword::Ember) {
+        // 烬痕条的满刻度取「血量上限」，不再是某个独立的阈值 ——
+        // 这样它和上面那条血条等长，于是多了一个免费读法：
+        // 烬痕条一旦长过剩余血量，这一发就能收割。不用读数字，比长度就行。
+        if (foe.ember > 0 && foe.maxHp > 0) {
+            float ratio = static_cast<float>(foe.ember) / static_cast<float>(foe.maxHp);
+            ratio = std::min(1.0f, std::max(0.0f, ratio));
+            const Color4F emberColor = ht::emberIsLethal(foe.ember, foe.hp)
+                ? Color4F(0.98f, 0.78f, 0.36f, 1.0f)    // 够斩杀：金
+                : Color4F(0.84f, 0.40f, 0.22f, 1.0f);   // 还在攒：暗橙
+            view.frame->drawSolidRect(Vec2(barL, stB),
+                                      Vec2(barL + (barR - barL) * ratio, stT),
+                                      emberColor);
+        }
+    } else if (showResourceBar && foe.alive) {
+        if (foe.isStunned()) {
+            // 倒地时条是满的（累积停在满格，没有结算掉），画满就是它的真实读数。
+            view.frame->drawSolidRect(Vec2(barL, stB), Vec2(barR, stT), kFoeBorderStun);
+        } else if (foe.stagger > 0 && foe.staggerThreshold > 0) {
+            float ratio = static_cast<float>(foe.stagger) / static_cast<float>(foe.staggerThreshold);
+            ratio = std::min(1.0f, std::max(0.0f, ratio));
+            view.frame->drawSolidRect(Vec2(barL, stB),
+                                      Vec2(barL + (barR - barL) * ratio, stT),
+                                      Color4F(0.89f, 0.76f, 0.42f, 1.0f));
+        }
+    }
+
+    if (!foe.alive) {
+        view.frame->drawLine(Vec2(barL, barB), Vec2(barR, barT),
+                             Color4F(0.28f, 0.24f, 0.26f, 1.0f));
+        view.frame->drawLine(Vec2(barL, barT), Vec2(barR, barB),
+                             Color4F(0.28f, 0.24f, 0.26f, 1.0f));
+    }
+}
+
+void BattleScene::refreshFoes() {
+    const std::vector<ht::EnemyState>& foes = _battle->enemies();
+    const bool targeting = (_pendingCard >= 0);
+
+    for (int i = 0; i < static_cast<int>(_foeViews.size()) && i < static_cast<int>(foes.size()); ++i) {
+        FoeView& view = _foeViews[i];
+        const ht::EnemyState& foe = foes[i];
+
+        view.nameLabel->setString(foe.name);
+        view.hpLabel->setString(StringUtils::format("%d / %d", foe.hp, foe.maxHp));
+        view.intentLabel->setString(ht::intentText(foe));
+        view.intentLabel->setColor(foe.isStunned() ? Color3B(186, 156, 232)
+                                                   : Color3B(232, 186, 120));
+
+        std::string state;
+        if (foe.block > 0) {
+            state += StringUtils::format("盾 %d", foe.block);
+        }
+        // 状态行跟着流派走：烬痕流不报失衡（那条根本没画），
+        // 只报攒了多少、以及现在这一发够不够收割。
+        if (_battle->focus() == ht::Keyword::Ember) {
+            if (foe.ember > 0) {
+                if (!state.empty()) {
+                    state += "  ";
+                }
+                state += StringUtils::format("烬痕 %d", foe.ember);
+                if (ht::emberIsLethal(foe.ember, foe.hp)) {
+                    state += "  可斩杀";
+                }
+            }
+        } else if (foe.isStunned()) {
+            // 倒地期间只写「易伤」两个字，不写 +50%。
+            //
+            // 那个数字属于「流派怎么玩」，已经在选人界面的失衡说明里讲过一次了；
+            // 战斗里每次倒地都重念一遍，只会挤掉血条下面这行真正在看的东西
+            // （还差多少条、盾多少）。这里只需要一个标记：现在打它更疼。
+            // 不加「倒地」—— 头顶那行已经写着「无法行动」了。
+            if (!state.empty()) {
+                state += "  ";
+            }
+            state += "易伤";
+        } else if (_battle->focus() != ht::Keyword::Combo && foe.staggerThreshold > 0) {
+            // 空条也报数。只写「失衡 11/40」等于把分母藏到第一次推条为止，
+            // 而这张牌组全部的意义就是「几回合能把它打趴」—— 开场不知道总量，
+            // 手里一把失衡牌也没法估这一回合够不够，看起来就像条没接上。
+            if (!state.empty()) {
+                state += "  ";
+            }
+            state += StringUtils::format("失衡 %d/%d", foe.stagger, foe.staggerThreshold);
+        }
+        view.stateLabel->setString(state);
+
+        const GLubyte alpha = foe.alive ? 255 : 80;
+        view.nameLabel->setOpacity(alpha);
+        view.hpLabel->setOpacity(alpha);
+        view.stateLabel->setOpacity(alpha);
+        view.intentLabel->setOpacity(foe.alive ? 255 : 0);
+
+        drawFoeFrame(view, foe, targeting && foe.alive);
+
+        // 选目标时在每只敌人身上标出「打它会掉多少血」。
+        // 盾抵掉的伤害直接算进去 —— 不这么做，玩家会以为打了 6 实际 0。
+        if (targeting && foe.alive && _pendingCard < static_cast<int>(_battle->hand().size())) {
+            const ht::CardDef& card = _battle->hand()[_pendingCard];
+            std::string preview;
+            Color3B color(238, 120, 120);
+
+            // 条件按「牌打出去之前」的状态判 —— 和结算里的快照同一套规则。
+            // 不同步的话会出现「预览说追加一刀、打出去却没追加」这种最难解释的错。
+            // 所以这里不手拼 CondState，直接问 Battle 要一份 —— 加新条件时
+            // 只有 Battle::condAt 需要跟着改。
+            const ht::CondState condState = _battle->condAt(i);
+
+            // 一张牌可能有多段伤害（连击），也可能带「若失衡再加一刀」这种条件段。
+            // 所以要把所有 Damage 效果都算进来，不能只取第一条 —— 取第一条的话，
+            // 「10 伤 + 失衡追加 6」会预览成 15，真正打出去却是 24。
+            const int paid = (card.cost == ht::kCostX) ? _battle->energy()
+                                                       : _battle->effectiveCost(card);
+            const bool emberSource = (card.keyword == ht::Keyword::Ember);
+            bool anyDamage = false;
+            int shield = foe.block;
+            int total = 0;
+            int emberGain = 0;
+
+            for (const ht::Effect& e : card.effects) {
+                // 「按牌数算伤害」也是一种伤害段，只是数值到出牌时才定 ——
+                // 漏掉它的话，迎宾踏垫悬停时永远是「↓ 0」。
+                const bool byStaggerCount =
+                    (e.kind == ht::EffectKind::DamagePerStaggerCardPlayed);
+                // 永昼之炬同理：8 点只是底，真正的数字要加上本场结算次数。
+                // 少了这一条分支，这张牌悬停时会报「↓ 8」而实际打 18。
+                const bool byEmberBurst =
+                    (e.kind == ht::EffectKind::DamagePerEmberBurst);
+                if (e.kind != ht::EffectKind::Damage && !byStaggerCount && !byEmberBurst) {
+                    continue;
+                }
+                anyDamage = true;
+                if (!ht::isConditionMet(e.cond, condState)) {
+                    continue;   // 条件不成立的那一段本来就不打
+                }
+
+                int hits = ht::effectHits(e, paid);
+                if (hits > 0 && card.keyword == ht::Keyword::Combo) {
+                    // 本场连击被改过，预览就要按改后的段数算 ——
+                    // 否则玩家看到「×2」打出去却「×3」，会以为机制坏了。
+                    hits = ht::comboHitsWithMod(hits, _battle->keywordMod(ht::Keyword::Combo));
+                }
+
+                // 逐段扣盾：第一段可能被盾吃掉一部分，之后每段全额。
+                // 增伤也算在里面（倒地时每段都乘 1.5），走的是和结算同一个函数。
+                int rawPerHit = e.amount;
+                if (byStaggerCount) {
+                    rawPerHit = _battle->staggerCardsPlayed() * e.amount;
+                } else if (byEmberBurst) {
+                    rawPerHit = e.amount + e.amount2 * _battle->emberBursts();
+                }
+                const int per = _battle->outgoingDamage(rawPerHit, condState.targetStunned,
+                                                        card.keyword == ht::Keyword::Combo);
+                for (int h = 0; h < hits; ++h) {
+                    const int absorbed = std::min(shield, per);
+                    shield -= absorbed;
+                    const int dealt = per - absorbed;
+                    total += dealt;
+                    // 烬痕按「真正掉的血」累计，和结算走同一个函数。
+                    // 不在预览里显示它，玩家就不知道多打一刀能多留多少痕。
+                    emberGain += ht::emberGainFromDamage(dealt);
+                }
+            }
+
+            const ht::Effect* stagger = ht::effectOf(card, ht::EffectKind::Stagger);
+            const ht::Effect* staggerPct = ht::effectOf(card, ht::EffectKind::StaggerPct);
+            const ht::Effect* force = ht::effectOf(card, ht::EffectKind::ForceStagger);
+            const ht::Effect* extend = ht::effectOf(card, ht::EffectKind::ExtendStagger);
+            const ht::Effect* burst = ht::effectOf(card, ht::EffectKind::EmberBurst);
+            // 按目标失衡值给盾（连环呼叫）。它没有伤害，所以走下面那条独立分支，
+            // 不在 anyDamage 里 —— 否则这张牌悬停时只会显示「↓ 0」。
+            const ht::Effect* blockFromStagger =
+                ht::effectOf(card, ht::EffectKind::BlockFromTargetStagger);
+            // —— 挽昼那三张会「报数」的牌 ——
+            // 曦生（翻倍）、无畏驰援（点火）、长暗终焉（按结算次数长盾）。
+            // 这三张都可能在结算前就有确定的读数，不报的话悬停一片空白。
+            const ht::Effect* doubleEmber = ht::effectOf(card, ht::EffectKind::DoubleEmber);
+            const ht::Effect* addEmber = ht::effectOf(card, ht::EffectKind::AddEmber);
+            const ht::Effect* blockByBurst =
+                ht::effectOf(card, ht::EffectKind::BlockPerEmberBurst);
+
+            if (burst != nullptr) {
+                // 烬爆牌的主要价值是结算，不是那点普通伤害 —— 所以它优先显示。
+                // 显示的是「按当前烬痕能打出多少真伤」，玩家据此决定要不要现在收。
+                //
+                // 账本读到多少就是多少：带结算的牌自己都不带烬痕关键字，
+                // 它们的那一刀只掉血、不留痕，所以不需要把这一刀再叠进账里。
+                // （筑万众之梦的 5 点、此愿的 30 点都是纯伤害 —— 先打后收还是
+                //   先收后打，结算的基数都等于出牌前那一刻的烬痕。）
+                const int times = (burst->amount > 0) ? burst->amount : 1;
+                // 曦生的升级形态是「翻倍之后结算」—— 银行里存的是翻倍后的数，
+                // 只按现有烬痕预览的话，那一发会少报一半。
+                int bank = foe.ember;
+                if (doubleEmber != nullptr) {
+                    bank = std::min(foe.maxHp, bank * 2);
+                }
+                if (bank <= 0) {
+                    preview = anyDamage ? StringUtils::format("↓ %d 无烬痕", total)
+                                        : std::string("无烬痕");
+                    color = Color3B(126, 136, 148);
+                } else {
+                    const int raw = bank * times;
+                    // 有刀的牌两个数都要报：只报结算的话，15 点普通伤害是隐形的。
+                    preview = anyDamage
+                        ? StringUtils::format("↓ %d + 真伤 %d", total, raw)
+                        : StringUtils::format("真伤 ↓ %d", raw);
+                    // 「结算两次」写成字，不写成 ×2 —— 它和「每段多少 × 段数」
+                    // 长得一模一样，而这里的数字已经是总数了。
+                    if (times > 1) {
+                        preview += "（两次）";
+                    }
+                    // 够打死就换成金色：这是玩家真正在等的那个瞬间。
+                    // 判的是扣完这一刀之后的血量 —— 先砍后烧，刀也能补最后一格。
+                    const int hpAfter = foe.hp - total;
+                    const bool lethal = (hpAfter <= 0) || ht::emberIsLethal(raw, hpAfter);
+                    color = lethal ? Color3B(250, 206, 116) : Color3B(226, 138, 86);
+                }
+            } else if (anyDamage) {
+                // 只报这一下总共扣多少血，不报「打了几段」。
+                //
+                // 以前写成「↓ 15 ×3」，本意是「每段多少 × 段数」，但读起来太像
+                // 15 乘 3 = 45 —— 连击流恰恰是玩家最会去算「一刀到底多少」的流派，
+                // 挂在伤害数字旁边的乘号只会让人怀疑自己算错。段数交给飘字去演，
+                // 那个数字唯一的职责是「点下去会掉多少」。
+                preview = StringUtils::format("↓ %d", total);
+                // 这一击能留下多少烬痕，直接跟在伤害后面 ——
+                // 烬痕流派的核心判断就是「这一刀值不值得打」，两个数要一起看到。
+                if (emberSource && emberGain > 0) {
+                    preview += StringUtils::format(" 烬+%d", emberGain);
+                }
+                // 伤害牌顺手推条时也要报推多少 —— 琉音整套牌都是「打一点、推一点」，
+                // 只报伤害的话，玩家看不出这一下到底能不能把条推满。
+                // 比例推条按目标自己的条长算，所以必须在这里、对着当前目标求值。
+                //
+                // 目标已经倒地时不报这一截：倒地期间条是满的，推条会被结算直接挡掉。
+                // 报出来就是一个「推5」打出去一点没动，玩家只会以为机制坏了。
+                if (!condState.targetStunned) {
+                    if (const ht::Effect* pushPct =
+                            ht::effectOf(card, ht::EffectKind::StaggerPct)) {
+                        preview += StringUtils::format(
+                            " 推%d",
+                            ht::staggerPctAmount(foe.staggerThreshold, pushPct->amount));
+                    } else if (const ht::Effect* push =
+                                   ht::effectOf(card, ht::EffectKind::Stagger)) {
+                        int amount = push->amount;
+                        if (card.keyword == ht::Keyword::Stagger) {
+                            amount = ht::staggerAmountWithMod(
+                                amount, _battle->keywordMod(ht::Keyword::Stagger));
+                        }
+                        if (amount > 0) {
+                            preview += StringUtils::format(" 推%d", amount);
+                        }
+                    }
+                }
+                if (total == 0) {
+                    color = Color3B(126, 136, 148);
+                }
+            } else if (force != nullptr) {
+                preview = "强制失衡";
+                color = Color3B(226, 196, 120);
+            } else if (blockFromStagger != nullptr) {
+                // 报「这一下能拿到多少盾」，而不是卡面那句「= 目标失衡值」——
+                // 玩家要判断的是「这 3 费换来的盾够不够挡住这一回合」。
+                preview = StringUtils::format("盾 %d", foe.stagger);
+                color = (foe.stagger > 0) ? Color3B(150, 200, 240)
+                                          : Color3B(126, 136, 148);
+            } else if (doubleEmber != nullptr) {
+                // 曦生：报「翻倍之后是多少」，玩家据此判断现在翻值不值。
+                // 空手翻倍是 0 → 0，灰着写出来，比什么都不显示诚实。
+                const int after = (foe.ember > 0)
+                    ? std::min(foe.maxHp, foe.ember * 2) : 0;
+                preview = StringUtils::format("烬痕 %d → %d", foe.ember, after);
+                color = (after > 0) ? Color3B(226, 138, 86) : Color3B(126, 136, 148);
+            } else if (addEmber != nullptr) {
+                // 无畏驰援：0 费点火器。两个数一起报 —— 它同时给盾和烬痕，
+                // 只报其中一个，玩家会以为那 4 点盾是白来的或者干脆没给。
+                const ht::Effect* own = ht::effectOf(card, ht::EffectKind::Block);
+                preview = StringUtils::format("盾 %d 烬+%d",
+                                              own != nullptr ? own->amount : 0,
+                                              addEmber->amount);
+                color = Color3B(226, 168, 120);
+            } else if (blockByBurst != nullptr) {
+                // 长暗终焉：护盾随本场结算次数长。报的是「现在打出去能拿到多少」，
+                // 不是卡面那行「护盾 4」—— 后者已经写在卡面上了。
+                preview = StringUtils::format(
+                    "盾 %d", blockByBurst->amount + blockByBurst->amount2 * _battle->emberBursts());
+                color = Color3B(150, 200, 240);
+            } else if (extend != nullptr) {
+                if (condState.targetStunned) {
+                    const int extra = (extend->amount > 0) ? extend->amount : 1;
+                    preview = StringUtils::format("倒地 +%d", extra);
+                    color = Color3B(196, 150, 230);
+                } else {
+                    preview = "未失衡";
+                    color = Color3B(126, 136, 148);
+                }
+            } else if (stagger != nullptr || staggerPct != nullptr) {
+                // 纯推条的牌（失衡·试作、拒绝通话、布）。目标倒地时条已经是满的，
+                // 推不进去 —— 灰着写「已满」，比写一个不会兑现的「+10」诚实。
+                if (condState.targetStunned) {
+                    preview = "失衡已满";
+                    color = Color3B(126, 136, 148);
+                } else {
+                    int amount = 0;
+                    if (stagger != nullptr) {
+                        amount = stagger->amount;
+                        if (card.keyword == ht::Keyword::Stagger) {
+                            amount = ht::staggerAmountWithMod(
+                                amount, _battle->keywordMod(ht::Keyword::Stagger));
+                        }
+                    } else {
+                        amount = ht::staggerPctAmount(foe.staggerThreshold,
+                                                      staggerPct->amount);
+                    }
+                    preview = StringUtils::format("失衡 +%d", amount);
+                    color = Color3B(226, 196, 120);
+                }
+            }
+
+            view.previewLabel->setString(preview);
+            view.previewLabel->setColor(color);
+            view.previewLabel->setVisible(!preview.empty());
+        } else {
+            view.previewLabel->setVisible(false);
+        }
+    }
+}
+
+void BattleScene::onCardClicked(int index) {
+    if (_busy || _ended || _battle->over()) {
+        return;
+    }
+    if (index < 0 || index >= static_cast<int>(_battle->hand().size())) {
+        return;
+    }
+
+    const ht::CardDef& card = _battle->hand()[index];
+    if (_battle->effectiveCost(card) > _battle->energy()) {
+        return;
+    }
+
+    // 手里已经捏着一张在等目标，又点了另一张：先放弃旧的，再处理新的。
+    // 不这么做的话，会出现「一张举着、另一张已经打出去」的错位状态。
+    if (_pendingCard >= 0 && _pendingCard != index) {
+        _pendingCard = -1;
+    }
+
+    if (ht::needsTarget(card)) {
+        // 再点一次同一张 = 取消。没有比这更直觉的退出了。
+        if (_pendingCard == index) {
+            cancelTargeting();
+            return;
+        }
+
+        _pendingCard = index;
+        applyTargetingVisuals();
+        refreshFoes();
+        _hintLabel->setString("选择目标　·　再点一次卡片取消");
+        _hintLabel->setVisible(true);
+        return;
+    }
+
+    resolveCard(index, -1);
+}
+
+void BattleScene::onEnemyClicked(int index) {
+    if (_pendingCard < 0 || _busy || _ended) {
+        return;
+    }
+    resolveCard(_pendingCard, index);
+}
+
+void BattleScene::cancelTargeting() {
+    _pendingCard = -1;
+    applyTargetingVisuals();
+    refreshFoes();
+    _hintLabel->setVisible(false);
+}
+
+void BattleScene::resolveCard(int handIndex, int target) {
+    if (!_battle->playCard(handIndex, target)) {
+        return;
+    }
+
+    // 打出去的那张牌往上飘一点再消失，比「原地蒸发」好读。
+    if (handIndex >= 0 && handIndex < static_cast<int>(_cardNodes.size())) {
+        Node* played = _cardNodes[handIndex];
+        played->runAction(Spawn::create(MoveBy::create(0.18f, Vec2(0.0f, 46.0f)),
+                                        ScaleTo::create(0.18f, 0.94f),
+                                        nullptr));
+    }
+
+    _pendingCard = -1;
+    _hintLabel->setVisible(false);
+
+    _busy = true;
+    playEvents();
+    refreshStatus();
+    refreshFoes();
+
+    // 这里故意不调 applyTargetingVisuals()：那张刚打出去的牌正在做上飘补间，
+    // 这时候把它的坐标重置回手牌位置，动画会被硬拽回去再飞一次。
+
+    // 等一帧再重建手牌：避免在触摸回调里删掉正在派发事件的节点。
+    runAction(Sequence::create(
+        DelayTime::create(0.18f),
+        CallFunc::create([this]() {
+            rebuildHand();
+            _busy = false;
+            finishBattle();
+        }),
+        nullptr));
+}
+
+void BattleScene::onEndTurn() {
+    if (_busy || _ended || _battle->over()) {
+        return;
+    }
+
+    // 手里还捏着一张待选目标的卡就点结束回合：先取消选择，这一下不算结束。
+    // 否则玩家会莫名丢掉一整个回合。
+    if (_pendingCard >= 0) {
+        cancelTargeting();
+        return;
+    }
+
+    _busy = true;
+
+    // 结算放进延迟里：先在原地停半拍（读作「敌人在动」），
+    // 再一次性把结果铺出来。这样回合数、血量、场上状态永远同步，
+    // 不会出现「回合变成 3 了但敌人还没打」这种前后矛盾的画面。
+    runAction(Sequence::create(
+        DelayTime::create(0.40f),
+        CallFunc::create([this]() {
+            _battle->endTurn();
+            playEvents();
+            refreshStatus();
+            refreshFoes();
+            rebuildHand();
+            _busy = false;
+            finishBattle();
+        }),
+        nullptr));
+}
+
+void BattleScene::onRetreatClicked() {
+    // _busy 期间（正在播敌人回合）不许走，否则撤离和结算会抢同一个状态。
+    if (_ended || _busy) {
+        return;
+    }
+
+    if (!_confirmingRetreat) {
+        _confirmingRetreat = true;
+        UIKit::setButtonText(_retreatButton, "确认撤离");
+        scheduleOnce([this](float) {
+            _confirmingRetreat = false;
+            UIKit::setButtonText(_retreatButton, "撤离");
+        }, 3.0f, "retreat-reset");
+        return;
+    }
+
+    _busy = true;
+
+    // 撤离保留当前血量，但本节点不算通过 —— 下次进来要重新打。
+    //
+    // 游标必须一起退回路口（abandonNode）：只写血量的话，_at 会停在
+    // 「正在打这一关」上被存档带走，回到地图后 nextOptions() 只返回它自己，
+    // 而 enterNode() 又因为「已经在一关里」拒绝重新进入 ——
+    // 那关在图上还亮着，点了却报「这一关现在进不去」。
+    ht::RunState& run = RunContext::run();
+    run.writeBackHp(_battle->playerHp());
+    run.abandonNode();
+    RunContext::saveRun();
+    Director::getInstance()->replaceScene(StartScene::createScene());
+}
+
+void BattleScene::playEvents() {
+    int playerSlot = 0;
+    std::vector<int> foeSlot(_foeViews.size(), 0);
+
+    // 同一目标连着飘的几个数字之间的间隔。0.06 秒足够把「连击 3」读成三下，
+    // 又不会让回合推进看着像卡住；段数最多 5，全打完也才 0.24 秒。
+    const float kFloatStep = 0.06f;
+
+    for (const ht::GameEvent& ev : _battle->events()) {
+        Vec2 pos;
+        int* slot = nullptr;
+        bool onPlayer = false;
+
+        if (ev.target == ht::kPlayerTarget) {
+            // 玩家这一列排在遗物栏下面、和血量/能量同一条左边线上。
+            // 原来贴着 y+430 起飘，两段一叠就顶进能量行，把「能量 4/3」盖住 ——
+            // 那行恰恰是玩家最需要随时读的，所以整列往下挪到空白里。
+            // 起点压到 +320：飘字会往上走 52，正好停在「连击 3」那行下面，
+            // 再高一点就会和后者的字压在一起。
+            pos.set(_origin.x + 62.0f, _origin.y + 320.0f);
+            slot = &playerSlot;
+            onPlayer = true;
+        } else if (ev.target >= 0 && ev.target < static_cast<int>(_foeViews.size())) {
+            pos = _foeViews[ev.target].root->getPosition() + Vec2(0.0f, 66.0f);
+            slot = &foeSlot[ev.target];
+        } else {
+            continue;
+        }
+
+        // 敌人那侧往上叠（离血条越远越新），玩家那侧往下叠 ——
+        // 玩家的上方就是遗物栏和能量行，往上叠迟早会撞上去；往下是空的。
+        const float stepY = onPlayer ? -26.0f : 26.0f;
+        const Vec2 at = pos + Vec2(0.0f, static_cast<float>(*slot) * stepY);
+
+        // 一格 = 一个飘字。位移和延迟都用这个序号，所以「往上错开」和
+        // 「依次出现」天然对齐 —— 第 3 段既在第 3 个高度，也在 0.12 秒之后。
+        //
+        // 同时出现的话，三段伤害只是三个数字叠在同一个位置附近，
+        // 玩家读到的信息是「打了一下，掉了 15」，而不是「打了三下」。
+        // 现在伤害预览已经不报段数了，段数全靠这里演。
+        const float delay = static_cast<float>(*slot) * kFloatStep;
+        const float ax = onPlayer ? 0.0f : 0.5f;
+
+        switch (ev.type) {
+            case ht::EventType::Damage:
+                floatText(ev.text, at, Color3B(238, 118, 118), delay, ax);
+                ++(*slot);
+                break;
+            case ht::EventType::Block:
+                floatText(ev.text, at, Color3B(118, 196, 232), delay, ax);
+                ++(*slot);
+                break;
+            case ht::EventType::Stagger:
+                floatText(ev.text, at, Color3B(226, 196, 120), delay, ax);
+                ++(*slot);
+                break;
+            case ht::EventType::Ember:
+                // 攒和结算共用一种事件，靠文案区分：「烬痕 +5」是记账，
+                // 「烬 -12」是真伤结算。取火焰的暗橙，和红色的掉血分开，
+                // 否则玩家会以为那一发真伤是普通伤害打出来的。
+                floatText(ev.text, at, Color3B(226, 138, 86), delay, ax);
+                ++(*slot);
+                break;
+            case ht::EventType::Stunned:
+                // 事件自带文案（倒地 / 行动被打断 / 倒地 +1），
+                // 一件「续控」牌打出去要能看出是它把回合推后了，不能全飘同一句话。
+                floatText(ev.text.empty() ? std::string("失衡倒地") : ev.text, at,
+                          Color3B(196, 150, 230), delay, ax);
+                ++(*slot);
+                break;
+            case ht::EventType::Energy:
+                // 只飘「拿到」的那一半：出牌扣费每一张都有，飘出来只是噪音。
+                // 破条回响、烬痕回响、回能牌才是玩家需要看见的瞬间 ——
+                // 尤其音擎改成「破条才回 3」之后，这一下就是爆发回合的开场。
+                if (ev.value > 0) {
+                    floatText(ev.text, at, Color3B(238, 202, 108), delay, ax);
+                    ++(*slot);
+                }
+                break;
+            case ht::EventType::EnemyDied:
+                floatText("消散", at, Color3B(196, 150, 230), delay, ax);
+                ++(*slot);
+                break;
+            default:
+                break;
+        }
+    }
+
+    _battle->clearEvents();
+}
+
+void BattleScene::floatText(const std::string& text,
+                            const Vec2& pos,
+                            const Color3B& color,
+                            float delay,
+                            float anchorX) {
+    Label* label = UIKit::label(text, 23, color);
+    // 玩家侧那一列左对齐：一叠数字的左边要像尺子一样齐，
+    // 居中对齐的话每换一个字长就左右抖一次，看着像在跳。
+    label->setAnchorPoint(Vec2(anchorX, 0.5f));
+    label->setPosition(pos);
+    label->setOpacity(delay > 0.0f ? 0 : 255);
+    addChild(label, 120);
+
+    // delay 期间先藏起来再原地出现，不能只是「站着不动等」——
+    // 那样玩家会看到下一个数字提前杵在那儿，比同时飘三个更怪。
+    // 0.06 秒的间隔已经够让「连击 3」读成三下，又不至于让回合推进变慢。
+    label->runAction(Sequence::create(
+        DelayTime::create(delay),
+        CallFunc::create([label]() { label->setOpacity(255); }),
+        Spawn::create(MoveBy::create(0.75f, Vec2(0.0f, 52.0f)),
+                      FadeOut::create(0.75f),
+                      nullptr),
+        RemoveSelf::create(),
+        nullptr));
+}
+
+void BattleScene::finishBattle() {
+    if (!_battle->over() || _ended) {
+        return;
+    }
+    _ended = true;
+
+    ht::RunState& run = RunContext::run();
+    const bool won = _battle->won();
+
+    if (won) {
+        run.writeBackHp(_battle->playerHp());
+
+        // 阿饭：打赢才回血，而且不溢出上限。
+        // 放在结算界面的 HP 之前算 —— 那一行写的必须是玩家真正带出这一场的数字，
+        // 否则进了地图会凭空多出 6 点，玩家会以为漏看了某次治疗。
+        const int hpBeforeMeal = run.hp();
+        const int meal = _battle->mods().victoryHeal;
+        if (meal > 0) {
+            run.heal(meal);
+        }
+        const int mealHeal = run.hp() - hpBeforeMeal;
+
+        const int remainHp = run.hp();
+        const int maxHp = _battle->playerMaxHp();
+
+        run.completeNode();
+
+        std::string healNote;
+        if (mealHeal > 0) {
+            healNote = StringUtils::format("　·　阿饭 +%d", mealHeal);
+        }
+
+        // 打赢最后一个节点 = 通关。这一局到此为止，但会留下一条记录：
+        // 主界面的「深潜记录」里能看到谁、带什么牌、打到第几关。
+        const bool lastOne = run.finished();
+        if (lastOne) {
+            RunContext::endRun(true, remainHp);
+
+            _resultLabel->setString("深潜完成");
+            _resultLabel->setColor(Color3B(150, 232, 190));
+            _resultLabel->setVisible(true);
+
+            _resultSubLabel->setString(
+                StringUtils::format("已抵达最深处%s　·　余 HP %d / %d　·　已记入深潜记录",
+                                    healNote.c_str(), remainHp, maxHp));
+            _resultSubLabel->setVisible(true);
+
+            runAction(Sequence::create(
+                DelayTime::create(2.2f),
+                CallFunc::create([]() {
+                    Director::getInstance()->replaceScene(StartScene::createScene());
+                }),
+                nullptr));
+            return;
+        }
+
+        // 这一战的金币。放在「不是最后一关」之后：通关那一下不再需要钱，
+        // 而只要还在路上，钱就得当场到账 —— 玩家看到数字跳了，才知道
+        // 「这一仗没白打」，否则战斗和变强之间是断开的。
+        const ht::MapNode& node = ht::mapNodes()[_nodeIndex];
+        const std::uint32_t coinSeed = run.seed()
+            + static_cast<std::uint32_t>(_nodeIndex + 1) * 104729u + 13u;
+        const int coins = ht::coinReward(node.kind, coinSeed);
+        run.addCoins(coins);
+
+        // 邦布。种子跟金币错开一个步长，免得「钱多的时候东西也一样」——
+        // 两个奖励用同一个随机序列，玩家迟早会察觉它们总是结伴出现。
+        const std::uint32_t relicSeed = run.seed()
+            + static_cast<std::uint32_t>(_nodeIndex + 1) * 224737u + 31u;
+        // 八只邦布同一个池子，谁都能掉；音擎不在这个池里（它是角色自带的）。
+        const std::string relicId = ht::rollRelicDrop(node.kind, relicSeed, run.relics());
+        std::string relicNote;
+        if (!relicId.empty() && run.addRelic(relicId)) {
+            if (const ht::RelicDef* relic = ht::findRelic(relicId)) {
+                relicNote = StringUtils::format("　·　拾得「%s」", relic->name.c_str());
+            }
+        }
+        RunContext::saveRun();
+
+        // 赢了不要直接回地图 —— 中间那一格是奖励界面。
+        // 停 1.1 秒先把「潜航生还」亮出来，让玩家确认战斗真的结束了，
+        // 再切到三选一；否则敌人刚倒下画面就跳走，会让人怀疑自己赢了没有。
+        _resultLabel->setString("潜航生还");
+        _resultLabel->setColor(Color3B(150, 232, 190));
+        _resultLabel->setVisible(true);
+
+        _resultSubLabel->setString(
+            StringUtils::format("+%d 金币%s%s　·　HP %d / %d",
+                                coins, relicNote.c_str(), healNote.c_str(),
+                                remainHp, maxHp));
+        _resultSubLabel->setVisible(true);
+
+        runAction(Sequence::create(
+            DelayTime::create(1.1f),
+            CallFunc::create([]() {
+                Director::getInstance()->replaceScene(RewardScene::createScene());
+            }),
+            nullptr));
+        return;
+    }
+
+    // 阵亡。局没了，但这一局照样算一次战绩 —— 记录里写的是「深潜失败」，
+    // 牌组和邦布都按临死那一刻的样子存。这是主界面那一屏存在的意义：
+    // 玩家回头能看到自己差在哪，而不是每次死完就什么都不剩。
+    RunContext::endRun(false, 0);
+
+    _resultLabel->setString("深潜终止");
+    _resultLabel->setColor(Color3B(232, 130, 130));
+    _resultLabel->setVisible(true);
+
+    _resultSubLabel->setString("本次深潜已记入历史");
+    _resultSubLabel->setVisible(true);
+
+    runAction(Sequence::create(
+        DelayTime::create(1.9f),
+        CallFunc::create([]() {
+            Director::getInstance()->replaceScene(StartScene::createScene());
+        }),
+        nullptr));
+}
