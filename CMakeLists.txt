@@ -36,7 +36,20 @@ if(XCODE)
 endif()
 
 if(NOT DEFINED BUILD_ENGINE_DONE) # to test HelloCpp into root project
-    set(COCOS2DX_ROOT_PATH "C:/Users/a/Desktop/cocos2d-x-4.0")
+    # 引擎放在哪台机器上都不同，所以不写死路径：
+    #   优先读环境变量 COCOS2DX_ROOT，其次读命令行传进来的同名缓存变量，
+    #   最后才回落到开发机上的实际位置。
+    # 这样别人 clone 下来只要把 COCOS2DX_ROOT 指向自己的 cocos2d-x-4.0 就能编，
+    # 不需要改这个文件 —— 改配置文件换路径是 clone 之后最容易漏掉的一步。
+    set(COCOS2DX_ROOT_PATH "$ENV{COCOS2DX_ROOT}")
+    if(NOT COCOS2DX_ROOT_PATH)
+        set(COCOS2DX_ROOT_PATH "C:/Users/a/Desktop/cocos2d-x-4.0")
+    endif()
+    if(NOT EXISTS "${COCOS2DX_ROOT_PATH}/cocos")
+        message(FATAL_ERROR
+            "找不到 cocos2d-x 引擎：${COCOS2DX_ROOT_PATH}\n"
+            "请设置环境变量 COCOS2DX_ROOT 指向 cocos2d-x-4.0 的根目录。")
+    endif()
     set(CMAKE_MODULE_PATH ${COCOS2DX_ROOT_PATH}/cmake/Modules/)
 
     include(CocosBuildSet)
