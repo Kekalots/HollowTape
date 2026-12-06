@@ -98,7 +98,7 @@ void afterWin(RunState& run, const MapNode& node, int index) {
     }
 
     const std::vector<std::string> options =
-        rollRewards(rewardPoolFor(node.kind), base + 7u, 3);
+        rollRewards(rewardPoolFor(node.kind), base + 7u, 3, run.character());
     if (!options.empty() && run.deckSize() < RunState::kMaxDeckSize) {
         run.addCard(options.front());
     }
@@ -122,7 +122,7 @@ void atRest(RunState& run, const MapNode& node) {
 void atShop(RunState& run, int index) {
     const std::uint32_t seed = run.seed()
         + static_cast<std::uint32_t>(index + 1) * 104729u + 13u;
-    const std::vector<ShopItem> stock = rollShopStock(seed, 3);
+    const std::vector<ShopItem> stock = rollShopStock(seed, 3, run.character());
     for (const ShopItem& item : stock) {
         if (run.deckSize() >= RunState::kMaxDeckSize) {
             break;

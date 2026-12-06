@@ -401,6 +401,23 @@ void verifyRewards() {
     check(!stuffed.addCard("quick_slash"), "满牌组应该拒绝继续加牌");
     std::printf("  牌组上限 %d，超出被拒\n", ht::RunState::kMaxDeckSize);
 
+    // 奖励界面「满了也能选，先删一张再放」这套流程靠的就是这两步：
+    // 删得掉、删完还能再加回来。中间任何一步拒绝，玩家都会看到
+    // 「点了牌，牌组里却没有」——那是最难查的一种不一致。
+    {
+        const std::string incoming = "soar";
+        check(!stuffed.addCard(incoming), "满牌组直接加应该失败（这是流程存在的前提）");
+        const int atLimit = stuffed.deckSize();
+
+        check(stuffed.removeCard(0), "满牌组应该能删掉一张");
+        check(stuffed.deckSize() == atLimit - 1, "删牌后应少一张");
+        check(stuffed.addCard(incoming), "腾出位置后应该能收下奖励牌");
+        check(stuffed.deckSize() == atLimit, "一删一加之后总数应该回到上限");
+        check(stuffed.countCard(incoming) == 1, "换进来的那张应该真的在牌组里");
+        check(stuffed.deckSize() <= ht::RunState::kMaxDeckSize, "整个过程不该越过上限");
+        std::printf("  满牌组换牌：删一张 → 加一张，总数停在 %d\n", stuffed.deckSize());
+    }
+
     std::printf("%s\n\n", gFailures == before ? "  [PASS] 掉落分级与牌组成长成立"
                                               : "  [FAIL] 奖励逻辑有问题");
 }
@@ -789,10 +806,12 @@ void verifyRelics() {
                 engineDropped = true;
             }
         }
-        check(battleDrops > 40 && battleDrops < 80, "普通战掉率应该在 30% 上下");
-        check(eliteDrops > 100 && eliteDrops < 150, "精英战掉率应该在 60% 上下");
+        check(battleDrops > 25 && battleDrops < 58, "普通战掉率应该在 20% 上下");
+        check(eliteDrops > 82 && eliteDrops < 120, "精英战掉率应该在 50% 上下");
         check(eliteDrops > battleDrops, "精英战掉率应该高于普通战");
         check(!engineDropped, "音擎不该出现在掉落里");
+        check(ht::rollRelicDrop(ht::NodeKind::Boss, 5u, none).empty(),
+              "首领战不掉邦布（换乘节点固定给一只）");
         check(ht::rollRelicDrop(ht::NodeKind::Rest, 5u, none).empty(), "整备点不该掉邦布");
         check(ht::rollRelicDrop(ht::NodeKind::Shop, 5u, none).empty(), "商店不该掉邦布");
         std::printf("  掉率 200 次: 精英 %d，普通 %d\n", eliteDrops, battleDrops);

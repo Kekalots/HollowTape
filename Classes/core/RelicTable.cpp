@@ -78,11 +78,17 @@ const RelicDef kRelics[] = {
 const int kRelicCount = static_cast<int>(sizeof(kRelics) / sizeof(kRelics[0]));
 
 // 掉落率。一局有 5~6 场普通战 + 2 场精英：
-//   普通战 30% → 期望 1.5~1.8 只；精英 60% → 再补 1.2 只；首领必定给一只。
-// 加上事件里那只二选一，一局大约 3~4 只，够凑出一点流派之外的底噪，
-// 又不至于把「捡到一只」这件事变成每场都有的例行公事。
-const int kBattleDropPercent = 30;
-const int kEliteDropPercent = 60;
+//   普通战 20% → 期望 1.0~1.2 只；精英 50% → 再补 1 只。
+//
+// 首领战不再掉邦布：现在两张图之间站着换乘节点，那里固定能领一只。
+// 首领再掉一只，等于一次换层白拿两只，邦布池（八只）两张图就见底，
+// 第三张图的「领一只」就变成了没得选。把首领那一份让给换乘点，
+// 玩家在每一层交界处都能做一次「升级还是邦布」的决定。
+//
+// 单靠战斗，一局大约 2~3 只；加上两次换乘正好凑到 4~5 只 ——
+// 「捡到一只」仍然是件值得高兴的事，但不再决定这一局的走向。
+const int kBattleDropPercent = 20;
+const int kEliteDropPercent = 50;
 
 }
 
@@ -164,7 +170,10 @@ std::string rollRelicDrop(NodeKind kind, std::uint32_t seed,
     switch (kind) {
         case NodeKind::Battle: chancePercent = kBattleDropPercent; break;
         case NodeKind::Elite:  chancePercent = kEliteDropPercent; break;
-        case NodeKind::Boss:   chancePercent = 100; break;
+        case NodeKind::Boss:
+            // 首领不掉邦布，理由见上面 kBattleDropPercent 的注释：
+            // 换乘节点已经固定给了一只，首领再给就是一次换层两只。
+            return std::string();
         case NodeKind::Rest:
         case NodeKind::Shop:
         case NodeKind::Passage:                // 换乘节点自己发，不走这条掉落

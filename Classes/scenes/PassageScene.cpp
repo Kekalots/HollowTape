@@ -12,6 +12,7 @@
 #include "core/RelicTable.h"
 
 #include <algorithm>
+#include <chrono>
 #include <new>
 #include <vector>
 
@@ -26,6 +27,14 @@ const float kPanelStep = 420.0f;
 
 const Color4F kTeal(0.36f, 0.88f, 0.96f, 1.0f);
 const Color4F kGold(0.94f, 0.68f, 0.30f, 1.0f);
+
+// 单调时钟，单位秒。cocos 没有能直接拿来用的 wall clock（utils::getTime
+// 在 4.0 里已经不导出了），而这里要的只是「两次点击隔了多久」，
+// 系统时间被校准时不该影响判断。
+float nowSeconds() {
+    using clock = std::chrono::steady_clock;
+    return std::chrono::duration<float>(clock::now().time_since_epoch()).count();
+}
 
 Color4F toColor4F(const Color3B& c) {
     return Color4F(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f);
@@ -156,18 +165,24 @@ void PassageScene::setMode(Mode mode) {
         _forge->setActive(mode == Mode::Forge);
     }
 
-    // 可见性只管绘制。两层面板摆的是同一组坐标，不一起挂起监听的话，
-    // 点击会同时落到「打开邦布面板」和「选中第一只邦布」上。
-    //
-    // 必须显式 resume：recursive 的挂起会连子节点的监听一起停掉，
-    // 只靠「再 pause 一次」是解不开的（pause 只会更停，不会恢复）。
+    // 可见性只管绘制。三层必须各自显式开或关：
+    // 原来写成 if (Choice) { resume A; pause B; } else { pause A; resume B; }
+    // —— 进锻打（第三层）走的是 else，于是邦布层被顺手 resume 了。
+    // 它看不见，但监听是活的，坐标又和选项面板重叠，一样会接住点击。
     auto* dispatcher = Director::getInstance()->getEventDispatcher();
     if (mode == Mode::Choice) {
         dispatcher->resumeEventListenersForTarget(_choiceLayer, true);
-        dispatcher->pauseEventListenersForTarget(_relicLayer, true);
     } else {
         dispatcher->pauseEventListenersForTarget(_choiceLayer, true);
+    }
+    if (mode == Mode::Relic) {
         dispatcher->resumeEventListenersForTarget(_relicLayer, true);
+        // 记一笔时刻。同一次触摸的 ended 有可能顺着 dispatch 列表
+        // 继续落到刚被 resume 的面板上，那一落就是「点开界面 = 直接领走」。
+        // 光靠暂停挡不住这一下，因为恢复正好发生在处理这次触摸的过程中。
+        _relicOpenedAt = nowSeconds();
+    } else {
+        dispatcher->pauseEventListenersForTarget(_relicLayer, true);
     }
 }
 
@@ -205,11 +220,16 @@ void PassageScene::buildChoice() {
     _choiceLayer->addChild(forgePanel, 0);
 
     const bool hasRelic = !_relics.empty();
+    // 池里只剩一只时不能写「两件里挑一件」：那块面板点进去只有一张卡，
+    // 和面板上写的东西对不上，玩家会以为界面坏了。
+    const std::string relicLine1 = !hasRelic
+        ? std::string("八只都已经在你身上")
+        : (_relics.size() >= 2 ? std::string("两件里挑一件")
+                               : std::string("只剩这一只了"));
     Node* relicPanel = makePanel(
         cx0 + kPanelStep * 0.5f,
         hasRelic ? std::string("领一只邦布") : std::string("已获得全部邦布"),
-        hasRelic ? std::string("两件里挑一件")
-                 : std::string("八只都已经在你身上"),
+        relicLine1,
         hasRelic ? std::string("带走一只上路") : std::string("这里没有可拿的了"),
         hasRelic, kGold,
         [this, hasRelic]() {
@@ -232,11 +252,31 @@ void PassageScene::buildRelic() {
     const Size visible = Director::getInstance()->getVisibleSize();
     const float cx0 = origin.x + visible.width * 0.5f;
 
+    // 全屏暗底。它有两个用处：
+    //   1) 视觉上把「这是另一屏」说清楚 —— 邦布层和选项层叠在同一组坐标上，
+    //      没有暗底的话两张图看起来一样，玩家分不清自己点进了哪一层。
+    //   2) 吞掉面板之间的那几条缝。缝里漏下去的点击会干脆落到下面的
+    //      「升级一张牌」上，一次点击做出两个决定。
+    auto* veil = LayerColor::create(Color4B(4, 5, 8, 190), visible.width, visible.height);
+    veil->setPosition(origin);
+    _relicLayer->addChild(veil, -2);
+
+    auto* veilListener = EventListenerTouchOneByOne::create();
+    veilListener->setSwallowTouches(true);
+    veilListener->onTouchBegan = [](Touch*, Event*) { return true; };
+    Director::getInstance()->getEventDispatcher()
+        ->addEventListenerWithSceneGraphPriority(veilListener, veil);
+
     // 548 是标题（628）与副标题（584）下面那一条空带。
     // 原来按 visible.height * 0.72 算，落到 734 —— 在 720 高的设计分辨率外面，
     // 这句提示从来没显示过。
-    auto* tip = UIKit::label("两件里只能带走一件　·　拿到之后直接上路", 20,
-                             Color3B(150, 164, 182));
+    //
+    // 只剩一只时不写「两件里挑一件」：那句话会让人以为还有得选，
+    // 而眼前只有一张卡。八只收齐七只的时候，玩家自己知道是怎么回事。
+    auto* tip = UIKit::label(
+        count >= 2 ? "两件里只能带走一件　·　拿到之后直接上路"
+                   : "八只里只剩这一只了　·　拿到之后直接上路",
+        20, Color3B(150, 164, 182));
     tip->setPosition(Vec2(cx0, 548.0f));
     _relicLayer->addChild(tip, 1);
 
@@ -245,6 +285,8 @@ void PassageScene::buildRelic() {
         if (relic == nullptr) {
             continue;
         }
+        // count == 1 时这一乘数就是 0，面板自动落在正中 ——
+        // 「两只合并成一个」不需要另写一套布局。
         const float cx = cx0 + (static_cast<float>(i) -
                                 (static_cast<float>(count) - 1.0f) * 0.5f) * kPanelStep;
         Node* panel = makePanel(cx, relic->name,
@@ -300,7 +342,10 @@ void PassageScene::openRelic() {
         return;
     }
     setMode(Mode::Relic);
-    setHint("两件里只能带走一件", Color3B(150, 138, 116));
+    setHint(_relics.size() >= 2
+                ? "两件里只能带走一件"
+                : "八只里只剩这一只了",
+            Color3B(150, 138, 116));
 }
 
 void PassageScene::openForge() {
@@ -325,6 +370,15 @@ void PassageScene::openForge() {
 
 void PassageScene::pickRelic(int index) {
     if (_busy) {
+        return;
+    }
+    // 只在邦布层上是有效点击。选项层的面板和这里位置重叠，
+    // 一次触摸如果顺到了这里，_mode 已经变成 Relic 了也拦不住 ——
+    // 所以还要看时间：刚打开的那 0.25 秒内一律不算数。
+    if (_mode != Mode::Relic) {
+        return;
+    }
+    if (nowSeconds() - _relicOpenedAt < 0.25f) {
         return;
     }
     if (index < 0 || index >= static_cast<int>(_relics.size())) {

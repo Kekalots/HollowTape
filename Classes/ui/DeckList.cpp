@@ -66,6 +66,13 @@ bool DeckList::init(Action action, RunState& run,
     const Vec2 origin = Director::getInstance()->getVisibleOrigin();
     const float centerX = origin.x + visible.width * 0.5f;
 
+    // 全屏底色：清单永远是「盖在上一屏上面的另一屏」。
+    // 没有它的话，底下那层的卡面和按钮会从行与行之间那 3 像素的缝里透出来，
+    // 看起来像两个界面糊在一起 —— 奖励界面上尤其明显（底下摆着三张大卡）。
+    auto* veil = LayerColor::create(Color4B(5, 6, 9, 236), visible.width, visible.height);
+    veil->setPosition(origin);
+    addChild(veil, -1);
+
     _hint = UIKit::label("", 20, Color3B(120, 132, 150));
     _hint->setPosition(Vec2(centerX, origin.y + 34.0f));
     addChild(_hint, 5);
@@ -86,7 +93,9 @@ bool DeckList::init(Action action, RunState& run,
                 return true;
             }
         }
-        return false;
+        // 点空白处也要吞掉。清单是盖在上一屏之上的，
+        // 缝里漏下去的点击会原样落到下面的选项面板或卡牌上。
+        return true;
     };
     Director::getInstance()->getEventDispatcher()
         ->addEventListenerWithSceneGraphPriority(listener, this);

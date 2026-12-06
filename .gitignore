@@ -1,7 +1,14 @@
 # ---- 构建产物（843 MB，绝对不能进仓库）----
-build/
+build/*
 out/
 cmake-build-*/
+
+# build/ 整个是生成目录，但这三个小脚本是 README 里让合作者直接用的，
+# 它们自己不是产物 —— 单独放行。
+# 注意上面那条必须写成 build/*，写成 build/ 的话 Git 根本不会进来找文件。
+!build/_build_tests.bat
+!build/_build_sim.bat
+!build/_syntax.bat
 
 # ---- Visual Studio ----
 .vs/

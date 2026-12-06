@@ -54,9 +54,12 @@ private:
     // 切换这一屏显示哪一层，并同时挂起 / 恢复触摸。
     //
     // 只 setVisible 会把点击漏给下层：引擎的触摸分发不看节点可见性
-    // （EventDispatcher 只过滤 paused / enabled），而邦布面板和
-    // 「领一只邦布」那块选项摆的是同一个位置 —— 点一下会同时触发
-    // 「打开面板」和「选中第一只」，表现就是点一下就白得一只邦布。
+    // （EventDispatcher 只过滤 paused），而邦布面板和「领一只邦布」
+    // 那块选项是叠在一起摆的 —— 点一下会同时触发「打开面板」和
+    // 「选中第一只」，表现就是点一下就白得一只邦布，二选一界面压根不出现。
+    //
+    // 三层互斥，不是「这个开那个关」：进锻打时两个面板层都必须停掉，
+    // 只写 if/else 会有一边被 resume 回来，那层看不见，监听却是活的。
     void setMode(Mode mode);
 
     void openRelic();
@@ -70,6 +73,10 @@ private:
     int _nodeIndex = 0;
     Mode _mode = Mode::Choice;
     bool _busy = false;
+
+    // 邦布层被打开的时刻。选中的回调要等过了这个时刻 0.25 秒才认，
+    // 用来挡掉「打开这一下」本身顺着 dispatch 列表落到面板上的那一次触摸。
+    float _relicOpenedAt = 0.0f;
 
     // 这一格抽出来的两只邦布。空 = 八只已经全拿到了。
     std::vector<std::string> _relics;
