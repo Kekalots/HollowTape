@@ -1,0 +1,240 @@
+#include "scenes/CoopLobbyScene.h"
+#include "scenes/BattleScene.h"
+#include "scenes/StartScene.h"
+#include "coop/CoopContext.h"
+#include "ui/UIKit.h"
+#include "ui/Theme.h"
+
+#include "core/MapData.h"
+#include "core/RunState.h"
+
+#include <ctime>
+#include <new>
+
+USING_NS_CC;
+
+namespace {
+
+// 加入方默认连本机（双开自测）。局域网联机时改成对方机器的局域网地址，
+// 例如 "192.168.1.20"。端口用 CoopContext::kCoopPort。
+const char* kDefaultHostIp = "127.0.0.1";
+
+// 挑一个会进战斗的节点当对手阵容。双方地图表一致，用下标就能对齐。
+int firstCombatNode() {
+    const std::vector<ht::MapNode>& nodes = ht::mapNodes();
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (nodes[i].isCombat() && !nodes[i].foes.empty()) {
+            return static_cast<int>(i);
+        }
+    }
+    return 0;
+}
+
+}  // namespace
+
+cocos2d::Scene* CoopLobbyScene::createHostScene(int port) {
+    auto* ret = new (std::nothrow) CoopLobbyScene();
+    if (ret && ret->init(true, "", port)) {
+        ret->autorelease();
+        return ret;
+    }
+    delete ret;
+    return nullptr;
+}
+
+cocos2d::Scene* CoopLobbyScene::createJoinScene(const std::string& ip, int port) {
+    auto* ret = new (std::nothrow) CoopLobbyScene();
+    if (ret && ret->init(false, ip, port)) {
+        ret->autorelease();
+        return ret;
+    }
+    delete ret;
+    return nullptr;
+}
+
+bool CoopLobbyScene::init(bool isHost, const std::string& ip, int port) {
+    if (!Scene::init()) {
+        return false;
+    }
+    _isHost = isHost;
+    _ip = ip;
+    _port = port;
+
+    // 会话从这里开始，一直活到战斗结束或返回主菜单。
+    if (_isHost) {
+        CoopContext::startHost(_port);
+    } else {
+        CoopContext::startJoin(_ip.empty() ? kDefaultHostIp : _ip, _port);
+    }
+
+    buildUI();
+    scheduleUpdate();
+    return true;
+}
+
+void CoopLobbyScene::buildUI() {
+    const Size visible = Director::getInstance()->getVisibleSize();
+    const Vec2 origin = Director::getInstance()->getVisibleOrigin();
+    const Vec2 center(origin.x + visible.width * 0.5f,
+                      origin.y + visible.height * 0.5f);
+
+    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
+    bg->setContentSize(visible);
+    addChild(bg, -1);
+
+    auto* title = UIKit::label(_isHost ? "创建联机房间" : "加入联机房间", 46,
+                               Color3B(232, 236, 244));
+    title->setPosition(Vec2(center.x, center.y + 216.0f));
+    addChild(title);
+
+    _statusLabel = UIKit::label("", 24, Color3B(148, 200, 208));
+    _statusLabel->setPosition(Vec2(center.x, center.y + 148.0f));
+    addChild(_statusLabel);
+
+    // 三选一。角色名从表里取，不在这里写死。
+    const std::vector<const ht::CharacterInfo*>& chars = ht::playableCharacters();
+    const float spacing = 220.0f;
+    const float startX = center.x - spacing * static_cast<float>(chars.size() - 1) * 0.5f;
+    for (std::size_t i = 0; i < chars.size(); ++i) {
+        Slot slot;
+        slot.name = ht::characterName(chars[i]->id);
+        slot.root = UIKit::textButton(slot.name, Size(190.0f, 240.0f),
+                                      [this, i]() { selectCharacter(i); });
+        slot.root->setPosition(Vec2(startX + spacing * static_cast<float>(i),
+                                    center.y - 30.0f));
+        addChild(slot.root);
+        _slots.push_back(slot);
+    }
+
+    _peerLabel = UIKit::label("", 22, Color3B(148, 200, 208));
+    _peerLabel->setPosition(Vec2(center.x, center.y - 210.0f));
+    addChild(_peerLabel);
+
+    _readyButton = UIKit::textButton("准备", Size(260.0f, 62.0f),
+                                     [this]() { onReadyClicked(); });
+    _readyButton->setPosition(Vec2(center.x, center.y - 292.0f));
+    addChild(_readyButton);
+
+    if (_isHost) {
+        _startButton = UIKit::textButton("开始战斗", Size(260.0f, 62.0f),
+                                         [this]() { onStartClicked(); });
+        _startButton->setPosition(Vec2(center.x, center.y - 380.0f));
+        _startButton->setVisible(false);
+        addChild(_startButton);
+    }
+
+    auto* back = UIKit::textButton("返回", Size(140.0f, 50.0f), [this]() {
+        onBackClicked();
+    });
+    back->setPosition(Vec2(origin.x + visible.width - 100.0f,
+                           origin.y + visible.height - 46.0f));
+    addChild(back, 5);
+
+    redrawSlots();
+}
+
+void CoopLobbyScene::update(float dt) {
+    if (!CoopContext::active()) {
+        Director::getInstance()->replaceScene(StartScene::createScene());
+        return;
+    }
+
+    ht::coop::CoopSession* s = CoopContext::session();
+    s->update();
+
+    if (s->failed()) {
+        _statusLabel->setString("连接失败　·　" + s->failureReason());
+        _statusLabel->setColor(Color3B(238, 118, 118));
+        return;
+    }
+
+    // 双方都进入战斗，切场景。
+    if (!_started && s->phase() == ht::coop::CoopSession::Phase::Playing) {
+        _started = true;
+        Director::getInstance()->replaceScene(BattleScene::createCoop());
+        return;
+    }
+
+    const bool connected = (s->phase() == ht::coop::CoopSession::Phase::Connected ||
+                            s->phase() == ht::coop::CoopSession::Phase::Ready);
+    if (s->phase() == ht::coop::CoopSession::Phase::Waiting) {
+        _statusLabel->setString(_isHost ? "房间已创建　·　等待对手加入…"
+                                        : "正在连接对手…");
+        _statusLabel->setColor(Color3B(148, 200, 208));
+    } else if (connected) {
+        _statusLabel->setString("对手已连接　·　请选择角色");
+        _statusLabel->setColor(Color3B(150, 232, 190));
+    }
+
+    // 对手的角色与准备状态。
+    if (connected) {
+        std::string peer = "对手　·　";
+        peer += (s->remoteCharacter() != ht::CharacterId::None)
+                    ? ht::characterName(s->remoteCharacter())
+                    : "未选角色";
+        peer += s->remoteReady() ? "　·　已准备" : "　·　未准备";
+        _peerLabel->setString(peer);
+    }
+
+    // 开始按钮只在双方都选好角色并 ready 后亮出来（仅 host）。
+    if (_isHost && _startButton) {
+        const bool canStart = connected && s->iAmReady() && s->remoteReady() &&
+                              s->myCharacter() != ht::CharacterId::None &&
+                              s->remoteCharacter() != ht::CharacterId::None;
+        _startButton->setVisible(canStart);
+    }
+}
+
+void CoopLobbyScene::selectCharacter(std::size_t slotIndex) {
+    if (slotIndex >= _slots.size()) {
+        return;
+    }
+    _selected = static_cast<int>(slotIndex);
+    const std::vector<const ht::CharacterInfo*>& chars = ht::playableCharacters();
+    CoopContext::session()->pickCharacter(chars[slotIndex]->id);
+    redrawSlots();
+}
+
+void CoopLobbyScene::redrawSlots() {
+    for (std::size_t i = 0; i < _slots.size(); ++i) {
+        const bool sel = (static_cast<int>(i) == _selected);
+        UIKit::setButtonText(_slots[i].root, sel ? "✓ " + _slots[i].name : _slots[i].name);
+    }
+}
+
+void CoopLobbyScene::onReadyClicked() {
+    if (_selected < 0) {
+        return;  // 没选角色不许准备
+    }
+    CoopContext::session()->setReady();
+    UIKit::setButtonText(_readyButton, "已准备");
+}
+
+void CoopLobbyScene::onStartClicked() {
+    ht::coop::CoopSession* s = CoopContext::session();
+    if (s->remoteCharacter() == ht::CharacterId::None) {
+        return;
+    }
+
+    // 双方起始血量 / 牌组 / 遗物都从同一份角色配置（RunState::newRun）里取，
+    // 保证大厅里看到的角色就是进战斗打的那一套。
+    ht::RunState host = ht::RunState::newRun(0u, s->myCharacter());
+    ht::RunState guest = ht::RunState::newRun(0u, s->remoteCharacter());
+
+    ht::coop::BattleSetup setup;
+    setup.seed = static_cast<std::uint32_t>(std::time(nullptr));
+    setup.nodeIndex = firstCombatNode();
+    setup.hostMaxHp = host.maxHp();
+    setup.hostDeck = host.deck();
+    setup.hostRelics = host.relics();
+    setup.guestMaxHp = guest.maxHp();
+    setup.guestDeck = guest.deck();
+    setup.guestRelics = guest.relics();
+
+    s->hostStartBattle(setup);
+}
+
+void CoopLobbyScene::onBackClicked() {
+    CoopContext::shutdown();
+    Director::getInstance()->replaceScene(StartScene::createScene());
+}

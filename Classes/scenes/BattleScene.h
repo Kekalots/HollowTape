@@ -7,6 +7,13 @@
 #include <string>
 #include <vector>
 
+// 联机会话前置声明：头文件只存指针，实现文件再 include 完整定义。
+namespace ht {
+namespace coop {
+class CoopSession;
+}
+}  // namespace ht
+
 // 一个敌人的全部视图节点。放在头文件里是因为 BattleScene 要持有一组。
 struct FoeView {
     cocos2d::Node* root = nullptr;
@@ -21,8 +28,13 @@ struct FoeView {
 class BattleScene : public cocos2d::Scene {
 public:
     static BattleScene* create(int nodeIndex);
+    // 联机双人战斗入口：从 CoopContext 取出会话，双方各自渲染同一个 Battle。
+    static BattleScene* createCoop();
 
     bool init(int nodeIndex);
+    bool initCoop();
+
+    virtual void update(float dt) override;
 
 private:
     void buildFrame();
@@ -50,13 +62,20 @@ private:
                    float anchorX = 0.5f);
     void finishBattle();
 
-    std::unique_ptr<ht::Battle> _battle;
+    // 单人模式：_battle 由 _ownedBattle 持有；联机模式：_battle 指向会话里的
+    // 共享 Battle（会话持有，这里不负责释放），_ownedBattle 为空。
+    std::unique_ptr<ht::Battle> _ownedBattle;
+    ht::Battle* _battle = nullptr;
     int _nodeIndex = 0;
     int _depth = 1;
     std::string _nodeName;
     bool _busy = false;
     bool _ended = false;
     bool _confirmingRetreat = false;
+
+    // 联机状态。单人模式 _session 为 nullptr、_myIndex 恒 0。
+    ht::coop::CoopSession* _session = nullptr;
+    int _myIndex = 0;
 
     // 正在等待选择目标的手牌下标，-1 表示不在选目标状态。
     int _pendingCard = -1;
@@ -78,6 +97,8 @@ private:
     cocos2d::Label* _resultLabel = nullptr;
     cocos2d::Label* _resultSubLabel = nullptr;
     cocos2d::Node* _retreatButton = nullptr;
+    // 联机时显示对方 HP / 状态的一行字。
+    cocos2d::Label* _allyLabel = nullptr;
 
     std::vector<FoeView> _foeViews;
     std::vector<cocos2d::Node*> _cardNodes;

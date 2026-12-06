@@ -1,10 +1,13 @@
 #include "scenes/StartScene.h"
 #include "scenes/CharacterSelectScene.h"
+#include "scenes/CoopLobbyScene.h"
 #include "scenes/HistoryScene.h"
 #include "scenes/MapScene.h"
 #include "scenes/RunContext.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
+
+#include "coop/CoopContext.h"
 
 #include "core/MapData.h"
 
@@ -112,6 +115,23 @@ bool StartScene::init() {
         tip->setPosition(Vec2(center.x, center.y - 110.0f));
         addChild(tip);
     }
+
+    // 联机入口。和单机是两条独立流程：联机不碰存档，所以和「有没有存档」无关，
+    // 放在两屏都有的固定位置。端口固定，加入方默认连本机（双开自测）；
+    // 局域网对战在加入前把 "127.0.0.1" 改成对方机器地址即可。
+    auto* hostButton = UIKit::textButton("创建联机房间", Size(260.0f, 58.0f), []() {
+        Director::getInstance()->replaceScene(
+            CoopLobbyScene::createHostScene(CoopContext::kCoopPort));
+    });
+    hostButton->setPosition(Vec2(center.x - 150.0f, center.y - 280.0f));
+    addChild(hostButton);
+
+    auto* joinButton = UIKit::textButton("加入联机房间", Size(260.0f, 58.0f), []() {
+        Director::getInstance()->replaceScene(
+            CoopLobbyScene::createJoinScene("127.0.0.1", CoopContext::kCoopPort));
+    });
+    joinButton->setPosition(Vec2(center.x + 150.0f, center.y - 280.0f));
+    addChild(joinButton);
 
     auto* version = UIKit::label("v0.3  ·  cocos2d-x 4.0  ·  F11 全屏", 18, Color3B(64, 72, 86));
     version->setPosition(Vec2(center.x, origin.y + 34.0f));

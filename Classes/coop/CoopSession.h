@@ -83,7 +83,7 @@ public:
     bool hostStartBattle(const BattleSetup& setup);
 
     // —— 战斗 ——
-    const Battle* battle() const { return _battle.get(); }
+    Battle* battle() const { return _battle.get(); }
     // host=0、guest=1，同时就是 Battle 里的玩家下标。
     int myPlayerIndex() const { return _role == Role::Host ? 0 : 1; }
     bool isMyTurn() const;

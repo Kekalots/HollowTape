@@ -3,6 +3,8 @@
 #include "scenes/RewardScene.h"
 #include "scenes/RunContext.h"
 #include "scenes/StartScene.h"
+#include "coop/CoopContext.h"
+#include "coop/CoopSession.h"
 #include "ui/CardView.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
@@ -77,8 +79,9 @@ bool BattleScene::init(int nodeIndex) {
     const std::uint32_t seed = run.seed()
         + static_cast<std::uint32_t>(nodeIndex + 1) * 7919u;
 
-    _battle.reset(new ht::Battle(run.maxHp(), run.deck(),
-                                 ht::buildRelicMods(run.relics()), seed));
+    _ownedBattle.reset(new ht::Battle(run.maxHp(), run.deck(),
+                                      ht::buildRelicMods(run.relics()), seed));
+    _battle = _ownedBattle.get();
     _battle->setPlayerHp(run.hp());
     for (const ht::FoeSpec& foe : node.foes) {
         _battle->addEnemy(foe.name, foe.name, foe.hp, foe.attack, foe.guard, foe.cycle,
@@ -95,6 +98,92 @@ bool BattleScene::init(int nodeIndex) {
     rebuildHand();
 
     return true;
+}
+
+BattleScene* BattleScene::createCoop() {
+    BattleScene* ret = new (std::nothrow) BattleScene();
+    if (ret && ret->initCoop()) {
+        ret->autorelease();
+        return ret;
+    }
+    delete ret;
+    return nullptr;
+}
+
+bool BattleScene::initCoop() {
+    if (!Scene::init()) {
+        return false;
+    }
+    if (!CoopContext::active()) {
+        return false;
+    }
+
+    _session = CoopContext::session();
+    if (_session == nullptr || _session->battle() == nullptr) {
+        return false;
+    }
+
+    _visible = Director::getInstance()->getVisibleSize();
+    _origin = Director::getInstance()->getVisibleOrigin();
+    _center.set(_origin.x + _visible.width * 0.5f,
+                _origin.y + _visible.height * 0.5f);
+
+    // 战斗本体由会话持有，这里只借指针；撤离/结束时由 CoopContext 统一释放。
+    _battle = _session->battle();
+    _myIndex = _session->myPlayerIndex();
+    _nodeName = "联机合作";
+
+    buildFrame();
+    buildFoes();
+    refreshStatus();
+    refreshFoes();
+    rebuildHand();
+
+    // 每帧轮询会话：把对端动作同步到本地，并检测断线。
+    scheduleUpdate();
+    return true;
+}
+
+void BattleScene::update(float dt) {
+    if (_session == nullptr || _ended) {
+        return;
+    }
+
+    _session->update();
+
+    if (_session->failed()) {
+        // 对手断开。直接判负并回主界面。
+        _ended = true;
+        _resultLabel->setString("连接中断");
+        _resultLabel->setColor(Color3B(232, 130, 130));
+        _resultLabel->setVisible(true);
+        _resultSubLabel->setString(_session->failureReason());
+        _resultSubLabel->setVisible(true);
+        runAction(Sequence::create(
+            DelayTime::create(1.6f),
+            CallFunc::create([]() {
+                CoopContext::shutdown();
+                Director::getInstance()->replaceScene(StartScene::createScene());
+            }),
+            nullptr));
+        return;
+    }
+
+    if (_session->phase() == ht::coop::CoopSession::Phase::Over) {
+        finishBattle();
+        return;
+    }
+
+    // 对端动作已在本机 Battle 结算完毕，把新产生的事件放出来。
+    if (!_battle->events().empty()) {
+        playEvents();
+        refreshStatus();
+        refreshFoes();
+        rebuildHand();
+        finishBattle();
+    } else {
+        refreshStatus();
+    }
 }
 
 void BattleScene::buildFrame() {
@@ -120,6 +209,13 @@ void BattleScene::buildFrame() {
     _turnLabel = UIKit::label("", 22, Color3B(120, 132, 150));
     _turnLabel->setPosition(Vec2(_center.x + 250.0f, top - 46.0f));
     addChild(_turnLabel, 5);
+
+    // 联机时显示对手的状态（血/护盾/能量），单机下保持隐藏。
+    _allyLabel = UIKit::label("", 20, Color3B(196, 214, 232));
+    _allyLabel->setAnchorPoint(Vec2(1.0f, 1.0f));
+    _allyLabel->setPosition(Vec2(_origin.x + _visible.width - 24.0f, top - 84.0f));
+    _allyLabel->setVisible(false);
+    addChild(_allyLabel, 5);
 
     _hpLabel = UIKit::label("", 28, Color3B(232, 236, 244));
     _hpLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
@@ -299,8 +395,8 @@ void BattleScene::buildFoes() {
 Node* BattleScene::createCardNode(const ht::CardDef& card, int index) {
     // 实际费用，不是卡面费用：晦尽每结算一次降 1 费。
     // 「打不打得出来」和「卡面角标写几」必须是同一个数，否则玩家会以为系统扣错了。
-    const int cost = _battle->effectiveCost(card);
-    const bool affordable = cost <= _battle->energy();
+    const int cost = _battle->effectiveCost(card, _myIndex);
+    const bool affordable = cost <= _battle->energy(_myIndex);
 
     // 卡面（底盘、品质色带、费用、正文、字母）统一由 CardView 画，
     // 战斗和奖励界面用的是同一份代码，所以调一次配色两边一起变。
@@ -347,7 +443,7 @@ void BattleScene::rebuildHand() {
     _cardNodes.clear();
     _pendingCard = -1;
 
-    const std::vector<ht::CardDef>& hand = _battle->hand();
+    const std::vector<ht::CardDef>& hand = _battle->hand(_myIndex);
     for (int i = 0; i < static_cast<int>(hand.size()); ++i) {
         Node* node = createCardNode(hand[i], i);
         addChild(node, 10);
@@ -385,20 +481,25 @@ void BattleScene::applyTargetingVisuals() {
 
 void BattleScene::refreshStatus() {
     _hpLabel->setString(StringUtils::format("HP %d / %d",
-                                            _battle->playerHp(),
-                                            _battle->playerMaxHp()));
-    _blockLabel->setString(StringUtils::format("护盾 %d", _battle->playerBlock()));
+                                            _battle->playerHp(_myIndex),
+                                            _battle->playerMaxHp(_myIndex)));
+    _blockLabel->setString(StringUtils::format("护盾 %d", _battle->playerBlock(_myIndex)));
     _energyLabel->setString(StringUtils::format("能量 %d / %d",
-                                                _battle->energy(),
-                                                _battle->energyPerTurn()));
+                                                _battle->energy(_myIndex),
+                                                _battle->energyPerTurn(_myIndex)));
     _pileLabel->setString(StringUtils::format("牌库 %d    弃牌 %d",
-                                              _battle->drawPileSize(),
-                                              _battle->discardPileSize()));
-    _turnLabel->setString(StringUtils::format("第 %d 回合", _battle->turn()));
+                                              _battle->drawPileSize(_myIndex),
+                                              _battle->discardPileSize(_myIndex)));
+    if (_session != nullptr) {
+        _turnLabel->setString(StringUtils::format("第 %d 回合　·　%s", _battle->turn(),
+                                                   _session->isMyTurn() ? "你的回合" : "对手回合"));
+    } else {
+        _turnLabel->setString(StringUtils::format("第 %d 回合", _battle->turn()));
+    }
 
     // 云霓孤光的层数。0 层（没这件音擎，或者还没打过连击牌）时整行不出现 ——
     // 一片「连击 +0」只会让人以为机制在跑但没生效。
-    const int ramp = _battle->comboRamp();
+    const int ramp = _battle->comboRamp(_myIndex);
     if (_comboLabel != nullptr) {
         _comboLabel->setVisible(ramp > 0);
         if (ramp > 0) {
@@ -410,12 +511,22 @@ void BattleScene::refreshStatus() {
     // 晦尽的费用全挂在它上面，而它不在任何一根条上。
     // 不写出来的话，玩家只能靠伤害数字反推自己收了几口，那是猜谜。
     // 0 次时整行不出现，理由和上面那行一样。
-    const int bursts = _battle->emberBursts();
+    const int bursts = _battle->emberBursts(_myIndex);
     if (_emberLabel != nullptr) {
         _emberLabel->setVisible(bursts > 0);
         if (bursts > 0) {
             _emberLabel->setString(StringUtils::format("烬痕结算 ×%d", bursts));
         }
+    }
+
+    // 联机时显示队友状态（血/护盾/能量），单机保持隐藏。
+    if (_session != nullptr && _allyLabel != nullptr) {
+        const int ally = 1 - _myIndex;
+        _allyLabel->setString(StringUtils::format(
+            "队友　HP %d / %d　　护盾 %d　　能量 %d",
+            _battle->playerHp(ally), _battle->playerMaxHp(ally),
+            _battle->playerBlock(ally), _battle->energy(ally)));
+        _allyLabel->setVisible(true);
     }
 }
 
@@ -460,13 +571,13 @@ void BattleScene::drawFoeFrame(FoeView& view, const ht::EnemyState& foe, bool ta
     // 留一条永远空的凹槽比不画更糟 —— 玩家会一直盯着它等它动，以为是没做完。
     const float stB = 76.0f;
     const float stT = 82.0f;
-    const bool showResourceBar = (_battle->focus() != ht::Keyword::Combo);
+    const bool showResourceBar = (_battle->focus(_myIndex) != ht::Keyword::Combo);
     if (showResourceBar) {
         view.frame->drawSolidRect(Vec2(barL, stB), Vec2(barR, stT),
                                   Color4F(0.05f, 0.05f, 0.06f, 1.0f));
     }
 
-    if (showResourceBar && foe.alive && _battle->focus() == ht::Keyword::Ember) {
+    if (showResourceBar && foe.alive && _battle->focus(_myIndex) == ht::Keyword::Ember) {
         // 烬痕条的满刻度取「血量上限」，不再是某个独立的阈值 ——
         // 这样它和上面那条血条等长，于是多了一个免费读法：
         // 烬痕条一旦长过剩余血量，这一发就能收割。不用读数字，比长度就行。
@@ -521,7 +632,7 @@ void BattleScene::refreshFoes() {
         }
         // 状态行跟着流派走：烬痕流不报失衡（那条根本没画），
         // 只报攒了多少、以及现在这一发够不够收割。
-        if (_battle->focus() == ht::Keyword::Ember) {
+        if (_battle->focus(_myIndex) == ht::Keyword::Ember) {
             if (foe.ember > 0) {
                 if (!state.empty()) {
                     state += "  ";
@@ -542,7 +653,7 @@ void BattleScene::refreshFoes() {
                 state += "  ";
             }
             state += "易伤";
-        } else if (_battle->focus() != ht::Keyword::Combo && foe.staggerThreshold > 0) {
+        } else if (_battle->focus(_myIndex) != ht::Keyword::Combo && foe.staggerThreshold > 0) {
             // 空条也报数。只写「失衡 11/40」等于把分母藏到第一次推条为止，
             // 而这张牌组全部的意义就是「几回合能把它打趴」—— 开场不知道总量，
             // 手里一把失衡牌也没法估这一回合够不够，看起来就像条没接上。
@@ -563,8 +674,8 @@ void BattleScene::refreshFoes() {
 
         // 选目标时在每只敌人身上标出「打它会掉多少血」。
         // 盾抵掉的伤害直接算进去 —— 不这么做，玩家会以为打了 6 实际 0。
-        if (targeting && foe.alive && _pendingCard < static_cast<int>(_battle->hand().size())) {
-            const ht::CardDef& card = _battle->hand()[_pendingCard];
+        if (targeting && foe.alive && _pendingCard < static_cast<int>(_battle->hand(_myIndex).size())) {
+            const ht::CardDef& card = _battle->hand(_myIndex)[_pendingCard];
             std::string preview;
             Color3B color(238, 120, 120);
 
@@ -577,8 +688,8 @@ void BattleScene::refreshFoes() {
             // 一张牌可能有多段伤害（连击），也可能带「若失衡再加一刀」这种条件段。
             // 所以要把所有 Damage 效果都算进来，不能只取第一条 —— 取第一条的话，
             // 「10 伤 + 失衡追加 6」会预览成 15，真正打出去却是 24。
-            const int paid = (card.cost == ht::kCostX) ? _battle->energy()
-                                                       : _battle->effectiveCost(card);
+            const int paid = (card.cost == ht::kCostX) ? _battle->energy(_myIndex)
+                                                       : _battle->effectiveCost(card, _myIndex);
             const bool emberSource = (card.keyword == ht::Keyword::Ember);
             bool anyDamage = false;
             int shield = foe.block;
@@ -606,19 +717,19 @@ void BattleScene::refreshFoes() {
                 if (hits > 0 && card.keyword == ht::Keyword::Combo) {
                     // 本场连击被改过，预览就要按改后的段数算 ——
                     // 否则玩家看到「×2」打出去却「×3」，会以为机制坏了。
-                    hits = ht::comboHitsWithMod(hits, _battle->keywordMod(ht::Keyword::Combo));
+                    hits = ht::comboHitsWithMod(hits, _battle->keywordMod(ht::Keyword::Combo, _myIndex));
                 }
 
                 // 逐段扣盾：第一段可能被盾吃掉一部分，之后每段全额。
                 // 增伤也算在里面（倒地时每段都乘 1.5），走的是和结算同一个函数。
                 int rawPerHit = e.amount;
                 if (byStaggerCount) {
-                    rawPerHit = _battle->staggerCardsPlayed() * e.amount;
+                    rawPerHit = _battle->staggerCardsPlayed(_myIndex) * e.amount;
                 } else if (byEmberBurst) {
-                    rawPerHit = e.amount + e.amount2 * _battle->emberBursts();
+                    rawPerHit = e.amount + e.amount2 * _battle->emberBursts(_myIndex);
                 }
                 const int per = _battle->outgoingDamage(rawPerHit, condState.targetStunned,
-                                                        card.keyword == ht::Keyword::Combo);
+                                                        card.keyword == ht::Keyword::Combo, _myIndex);
                 for (int h = 0; h < hits; ++h) {
                     const int absorbed = std::min(shield, per);
                     shield -= absorbed;
@@ -713,7 +824,7 @@ void BattleScene::refreshFoes() {
                         int amount = push->amount;
                         if (card.keyword == ht::Keyword::Stagger) {
                             amount = ht::staggerAmountWithMod(
-                                amount, _battle->keywordMod(ht::Keyword::Stagger));
+                                amount, _battle->keywordMod(ht::Keyword::Stagger, _myIndex));
                         }
                         if (amount > 0) {
                             preview += StringUtils::format(" 推%d", amount);
@@ -751,7 +862,7 @@ void BattleScene::refreshFoes() {
                 // 长暗终焉：护盾随本场结算次数长。报的是「现在打出去能拿到多少」，
                 // 不是卡面那行「护盾 4」—— 后者已经写在卡面上了。
                 preview = StringUtils::format(
-                    "盾 %d", blockByBurst->amount + blockByBurst->amount2 * _battle->emberBursts());
+                    "盾 %d", blockByBurst->amount + blockByBurst->amount2 * _battle->emberBursts(_myIndex));
                 color = Color3B(150, 200, 240);
             } else if (extend != nullptr) {
                 if (condState.targetStunned) {
@@ -774,7 +885,7 @@ void BattleScene::refreshFoes() {
                         amount = stagger->amount;
                         if (card.keyword == ht::Keyword::Stagger) {
                             amount = ht::staggerAmountWithMod(
-                                amount, _battle->keywordMod(ht::Keyword::Stagger));
+                                amount, _battle->keywordMod(ht::Keyword::Stagger, _myIndex));
                         }
                     } else {
                         amount = ht::staggerPctAmount(foe.staggerThreshold,
@@ -795,15 +906,18 @@ void BattleScene::refreshFoes() {
 }
 
 void BattleScene::onCardClicked(int index) {
+    if (_session != nullptr && !_session->isMyTurn()) {
+        return;
+    }
     if (_busy || _ended || _battle->over()) {
         return;
     }
-    if (index < 0 || index >= static_cast<int>(_battle->hand().size())) {
+    if (index < 0 || index >= static_cast<int>(_battle->hand(_myIndex).size())) {
         return;
     }
 
-    const ht::CardDef& card = _battle->hand()[index];
-    if (_battle->effectiveCost(card) > _battle->energy()) {
+    const ht::CardDef& card = _battle->hand(_myIndex)[index];
+    if (_battle->effectiveCost(card, _myIndex) > _battle->energy(_myIndex)) {
         return;
     }
 
@@ -832,6 +946,9 @@ void BattleScene::onCardClicked(int index) {
 }
 
 void BattleScene::onEnemyClicked(int index) {
+    if (_session != nullptr && !_session->isMyTurn()) {
+        return;
+    }
     if (_pendingCard < 0 || _busy || _ended) {
         return;
     }
@@ -846,7 +963,13 @@ void BattleScene::cancelTargeting() {
 }
 
 void BattleScene::resolveCard(int handIndex, int target) {
-    if (!_battle->playCard(handIndex, target)) {
+    if (_session != nullptr) {
+        // 联机：动作由会话结算并转发给对端；不在自己回合则静默忽略。
+        if (!_session->isMyTurn()) {
+            return;
+        }
+        _session->playCard(handIndex, target);
+    } else if (!_battle->playCard(handIndex, target)) {
         return;
     }
 
@@ -883,6 +1006,9 @@ void BattleScene::resolveCard(int handIndex, int target) {
 }
 
 void BattleScene::onEndTurn() {
+    if (_session != nullptr && !_session->isMyTurn()) {
+        return;
+    }
     if (_busy || _ended || _battle->over()) {
         return;
     }
@@ -902,7 +1028,11 @@ void BattleScene::onEndTurn() {
     runAction(Sequence::create(
         DelayTime::create(0.40f),
         CallFunc::create([this]() {
-            _battle->endTurn();
+            if (_session != nullptr) {
+                _session->endTurn();
+            } else {
+                _battle->endTurn();
+            }
             AudioManager::playEnemy();
             playEvents();
             refreshStatus();
@@ -930,6 +1060,13 @@ void BattleScene::onRetreatClicked() {
         return;
     }
 
+    if (_session != nullptr) {
+        // 联机：撤离即离开对局，回主菜单（不碰跑图存档）。对端会看到「连接中断」。
+        CoopContext::shutdown();
+        Director::getInstance()->replaceScene(StartScene::createScene());
+        return;
+    }
+
     _busy = true;
 
     // 撤离保留当前血量，但本节点不算通过 —— 下次进来要重新打。
@@ -939,7 +1076,7 @@ void BattleScene::onRetreatClicked() {
     // 而 enterNode() 又因为「已经在一关里」拒绝重新进入 ——
     // 那关在图上还亮着，点了却报「这一关现在进不去」。
     ht::RunState& run = RunContext::run();
-    run.writeBackHp(_battle->playerHp());
+    run.writeBackHp(_battle->playerHp(_myIndex));
     run.abandonNode();
     RunContext::saveRun();
     Director::getInstance()->replaceScene(StartScene::createScene());
@@ -947,6 +1084,7 @@ void BattleScene::onRetreatClicked() {
 
 void BattleScene::playEvents() {
     int playerSlot = 0;
+    int allySlot = 0;
     std::vector<int> foeSlot(_foeViews.size(), 0);
 
     // 同一目标连着飘的几个数字之间的间隔。0.06 秒足够把「连击 3」读成三下，
@@ -957,6 +1095,7 @@ void BattleScene::playEvents() {
         Vec2 pos;
         int* slot = nullptr;
         bool onPlayer = false;
+        bool isAlly = false;
 
         if (ev.target == ht::kPlayerTarget) {
             // 玩家这一列排在遗物栏下面、和血量/能量同一条左边线上。
@@ -964,8 +1103,16 @@ void BattleScene::playEvents() {
             // 那行恰恰是玩家最需要随时读的，所以整列往下挪到空白里。
             // 起点压到 +320：飘字会往上走 52，正好停在「连击 3」那行下面，
             // 再高一点就会和后者的字压在一起。
-            pos.set(_origin.x + 62.0f, _origin.y + 320.0f);
-            slot = &playerSlot;
+            //
+            // 联机时队友的飘字归到右侧一列，避免和我的叠在一起分不清谁挨的打。
+            isAlly = (_session != nullptr && ev.player != _myIndex);
+            if (isAlly) {
+                pos.set(_origin.x + _visible.width - 62.0f, _origin.y + 320.0f);
+                slot = &allySlot;
+            } else {
+                pos.set(_origin.x + 62.0f, _origin.y + 320.0f);
+                slot = &playerSlot;
+            }
             onPlayer = true;
         } else if (ev.target >= 0 && ev.target < static_cast<int>(_foeViews.size())) {
             pos = _foeViews[ev.target].root->getPosition() + Vec2(0.0f, 66.0f);
@@ -986,7 +1133,8 @@ void BattleScene::playEvents() {
         // 玩家读到的信息是「打了一下，掉了 15」，而不是「打了三下」。
         // 现在伤害预览已经不报段数了，段数全靠这里演。
         const float delay = static_cast<float>(*slot) * kFloatStep;
-        const float ax = onPlayer ? 0.0f : 0.5f;
+        // 队友列右对齐（右侧边缘像尺子），我这一列左对齐，敌人居中。
+        const float ax = isAlly ? 1.0f : (onPlayer ? 0.0f : 0.5f);
 
         switch (ev.type) {
             case ht::EventType::Damage:
@@ -1070,6 +1218,28 @@ void BattleScene::finishBattle() {
     }
     _ended = true;
 
+    if (_session != nullptr) {
+        const bool won = _battle->won();
+        if (won) {
+            AudioManager::playVictory();
+        } else {
+            AudioManager::playDefeat();
+        }
+        _resultLabel->setString(won ? "合作胜利" : "合作失败");
+        _resultLabel->setColor(won ? Color3B(150, 232, 190) : Color3B(232, 130, 130));
+        _resultLabel->setVisible(true);
+        _resultSubLabel->setString(won ? "你们一起清空了这一层的敌人" : "有队员倒下了");
+        _resultSubLabel->setVisible(true);
+        runAction(Sequence::create(
+            DelayTime::create(2.2f),
+            CallFunc::create([]() {
+                CoopContext::shutdown();
+                Director::getInstance()->replaceScene(StartScene::createScene());
+            }),
+            nullptr));
+        return;
+    }
+
     ht::RunState& run = RunContext::run();
     const bool won = _battle->won();
 
@@ -1080,20 +1250,20 @@ void BattleScene::finishBattle() {
     }
 
     if (won) {
-        run.writeBackHp(_battle->playerHp());
+        run.writeBackHp(_battle->playerHp(_myIndex));
 
         // 阿饭：打赢才回血，而且不溢出上限。
         // 放在结算界面的 HP 之前算 —— 那一行写的必须是玩家真正带出这一场的数字，
         // 否则进了地图会凭空多出 6 点，玩家会以为漏看了某次治疗。
         const int hpBeforeMeal = run.hp();
-        const int meal = _battle->mods().victoryHeal;
+        const int meal = _battle->mods(_myIndex).victoryHeal;
         if (meal > 0) {
             run.heal(meal);
         }
         const int mealHeal = run.hp() - hpBeforeMeal;
 
         const int remainHp = run.hp();
-        const int maxHp = _battle->playerMaxHp();
+        const int maxHp = _battle->playerMaxHp(_myIndex);
 
         run.completeNode();
 
