@@ -5,6 +5,7 @@
 #include "scenes/StartScene.h"
 #include "ui/CardView.h"
 #include "ui/UIKit.h"
+#include "ui/Theme.h"
 
 #include "core/RelicTable.h"
 
@@ -158,7 +159,7 @@ bool CharacterSelectScene::init() {
                       origin.y + visible.height * 0.5f);
     const float top = origin.y + visible.height;
 
-    auto* bg = LayerColor::create(Color4B(9, 10, 13, 255));
+    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
     bg->setContentSize(visible);
     addChild(bg, -1);
 

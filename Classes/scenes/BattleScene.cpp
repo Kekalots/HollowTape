@@ -5,6 +5,7 @@
 #include "scenes/StartScene.h"
 #include "ui/CardView.h"
 #include "ui/UIKit.h"
+#include "ui/Theme.h"
 
 #include "core/Economy.h"
 #include "core/MapData.h"
@@ -96,7 +97,7 @@ bool BattleScene::init(int nodeIndex) {
 }
 
 void BattleScene::buildFrame() {
-    auto* bg = LayerColor::create(Color4B(9, 10, 13, 255));
+    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
     bg->setContentSize(_visible);
     addChild(bg, -10);
 

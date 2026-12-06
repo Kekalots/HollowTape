@@ -3,6 +3,7 @@
 #include "scenes/RunContext.h"
 #include "scenes/StartScene.h"
 #include "ui/UIKit.h"
+#include "ui/Theme.h"
 
 #include "core/CardTable.h"
 #include "core/RelicTable.h"
@@ -174,7 +175,7 @@ bool HistoryScene::init() {
     const Vec2 origin = Director::getInstance()->getVisibleOrigin();
     const Vec2 center(origin.x + visible.width * 0.5f, origin.y + visible.height * 0.5f);
 
-    auto* bg = LayerColor::create(Color4B(10, 11, 14, 255));
+    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
     bg->setContentSize(visible);
     addChild(bg, -1);
 

@@ -7,6 +7,7 @@
 #include "ui/DeckOverlay.h"
 #include "ui/RelicBar.h"
 #include "ui/UIKit.h"
+#include "ui/Theme.h"
 
 #include "core/CardTable.h"
 #include "core/MapData.h"
@@ -120,7 +121,7 @@ bool ShopScene::init() {
     _bandServiceY = baseY + kYService;
     _bandRelicY = baseY + kYRelic;
 
-    auto* bg = LayerColor::create(Color4B(10, 9, 11, 255));
+    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
     bg->setContentSize(visible);
     addChild(bg, -1);
 

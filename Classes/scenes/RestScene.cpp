@@ -5,6 +5,7 @@
 #include "scenes/StartScene.h"
 #include "ui/CardView.h"
 #include "ui/UIKit.h"
+#include "ui/Theme.h"
 
 #include "core/CardTable.h"
 #include "core/MapData.h"
@@ -59,7 +60,7 @@ bool RestScene::init() {
     }
 
     const Size visible = Director::getInstance()->getVisibleSize();
-    auto* bg = LayerColor::create(Color4B(8, 9, 12, 255));
+    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
     bg->setContentSize(visible);
     addChild(bg, -1);
 

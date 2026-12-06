@@ -9,6 +9,7 @@
 #include "ui/DeckOverlay.h"
 #include "ui/RelicBar.h"
 #include "ui/UIKit.h"
+#include "ui/Theme.h"
 
 #include "core/MapData.h"
 
@@ -97,7 +98,7 @@ bool MapScene::init() {
     const float top = origin.y + visible.height;
     const float right = origin.x + visible.width;
 
-    auto* bg = LayerColor::create(Color4B(8, 9, 12, 255));
+    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
     bg->setContentSize(visible);
     addChild(bg, -1);
 
