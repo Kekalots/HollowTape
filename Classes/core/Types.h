@@ -27,6 +27,10 @@ struct GameEvent {
     int target = kPlayerTarget;   // kPlayerTarget 表示玩家，>= 0 表示敌人下标
     int value = 0;
     std::string text;
+    // 这条事件属于哪个玩家（0 或 1）。单人战斗恒为 0；
+    // 双人合作时用于区分「谁的护盾被打掉、谁掉血、谁抽牌」。
+    // 敌人事件（target >= 0）不关心它，留默认值即可。
+    int player = 0;
 };
 
 // 敌人下回合打算做什么。在回合开始时就算好，视图只负责画出来。
@@ -36,6 +40,9 @@ struct Intent {
     Kind kind = Kind::Unknown;
     int value = 0;
     std::string label;
+    // 这次攻击打算打哪个玩家（0 或 1）。双人合作时按种子随机挑一个还活着的；
+    // 单人战斗恒为 0。界面可以据此把「攻击」指向具体角色。
+    int targetPlayer = 0;
 };
 
 }

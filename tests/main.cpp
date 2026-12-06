@@ -3291,6 +3291,120 @@ void verifyHistory() {
                               : "  [FAIL] 历史记录逻辑有问题");
 }
 
+// 双人合作：把单人规则扩展到两个玩家之后，构造、回合顺序、独立状态、
+// 敌人选目标和确定性同步这五件事必须还站得住。
+void verifyCoop() {
+    std::printf("=== 双人合作 ===\n");
+    const int before = gFailures;
+
+    const std::vector<std::string> deck0{"quick_slash", "quick_slash", "quick_slash",
+                                         "quick_slash", "quick_slash"};
+    const std::vector<std::string> deck1{"no_trace", "no_trace", "no_trace",
+                                         "no_trace", "no_trace"};
+
+    // 1. 构造：两个玩家各有自己的血量上限，开始前双方都还没抽牌。
+    {
+        ht::Battle b(std::vector<int>{70, 60},
+                     std::vector<std::vector<std::string>>{deck0, deck1},
+                     std::vector<ht::RelicMods>{ht::RelicMods(), ht::RelicMods()}, 7u);
+        check(b.playerCount() == 2, "双人战斗应该有 2 个玩家");
+        check(b.activePlayer() == 0, "起始行动者应该是玩家 0");
+        check(b.playerMaxHp(0) == 70 && b.playerMaxHp(1) == 60,
+              "两个玩家各自的血量上限");
+        check(b.hand(0).empty() && b.hand(1).empty(), "开始前双方都还没抽牌");
+
+        b.addEnemy("a", "甲", 20, 5, 0, 1);
+        b.addEnemy("b", "乙", 20, 5, 0, 1);
+        b.startBattle();
+
+        check(b.hand(0).size() == 5, "玩家 0 开局抽满 5 张");
+        check(b.hand(1).empty(), "玩家 1 还没轮到，不应提前抽牌");
+        check(b.energy(0) == 3, "玩家 0 开局满能量");
+    }
+
+    // 2. 回合模型：玩家 0 → 玩家 1 → 敌人行动 → 回到玩家 0。
+    {
+        ht::Battle b(std::vector<int>{70, 60},
+                     std::vector<std::vector<std::string>>{deck0, deck1},
+                     std::vector<ht::RelicMods>{ht::RelicMods(), ht::RelicMods()}, 7u);
+        b.addEnemy("a", "甲", 100, 5, 0, 1);
+        b.startBattle();
+        b.clearEvents();
+
+        check(b.activePlayer() == 0, "开局该玩家 0 行动");
+        check(b.playCard(0, 0), "玩家 0 应该能出牌");
+        b.endTurn();
+        check(b.activePlayer() == 1, "玩家 0 结束后轮到玩家 1");
+        check(b.hand(1).size() == 5, "玩家 1 轮到后抽满 5 张");
+        check(b.energy(1) == 3, "玩家 1 满能量");
+
+        check(b.playCard(0, -1), "玩家 1 应该能出牌");
+        b.endTurn();
+        check(b.turn() == 2, "双方都结束后才进入第 2 回合");
+        check(b.activePlayer() == 0, "新回合回到玩家 0");
+        check(b.hand(0).size() == 5, "玩家 0 重新抽满 5 张");
+    }
+
+    // 3. 敌人攻击意图必须指向一个还活着的玩家。
+    {
+        ht::Battle b(std::vector<int>{70, 60},
+                     std::vector<std::vector<std::string>>{deck0, deck1},
+                     std::vector<ht::RelicMods>{ht::RelicMods(), ht::RelicMods()}, 7u);
+        b.addEnemy("a", "甲", 20, 5, 0, 1);
+        b.addEnemy("b", "乙", 20, 5, 0, 1);
+        b.startBattle();
+        for (const ht::EnemyState& foe : b.enemies()) {
+            check(foe.intent.targetPlayer == 0 || foe.intent.targetPlayer == 1,
+                  "敌人的攻击目标必须是 0 或 1 号玩家");
+        }
+    }
+
+    // 4. 确定性：同一种子、同一动作序列，两份战斗状态必须逐字段一致。
+    {
+        ht::Battle a(std::vector<int>{70, 60},
+                     std::vector<std::vector<std::string>>{deck0, deck1},
+                     std::vector<ht::RelicMods>{ht::RelicMods(), ht::RelicMods()}, 7u);
+        ht::Battle c(std::vector<int>{70, 60},
+                     std::vector<std::vector<std::string>>{deck0, deck1},
+                     std::vector<ht::RelicMods>{ht::RelicMods(), ht::RelicMods()}, 7u);
+        a.addEnemy("a", "甲", 100, 5, 0, 1);
+        c.addEnemy("a", "甲", 100, 5, 0, 1);
+        a.addEnemy("b", "乙", 100, 6, 0, 1);
+        c.addEnemy("b", "乙", 100, 6, 0, 1);
+        a.startBattle();
+        c.startBattle();
+
+        a.playCard(0, 0);
+        c.playCard(0, 0);
+        a.endTurn();
+        c.endTurn();
+        a.playCard(0, -1);
+        c.playCard(0, -1);
+        a.endTurn();
+        c.endTurn();
+
+        bool same = a.turn() == c.turn() &&
+                    a.activePlayer() == c.activePlayer() &&
+                    a.playerHp(0) == c.playerHp(0) &&
+                    a.playerHp(1) == c.playerHp(1) &&
+                    a.playerBlock(0) == c.playerBlock(0) &&
+                    a.playerBlock(1) == c.playerBlock(1);
+        check(same, "同种子跑完一轮后玩家状态应一致（联机同步前提）");
+
+        bool enemiesSame = true;
+        for (int i = 0; i < static_cast<int>(a.enemies().size()); ++i) {
+            enemiesSame = enemiesSame &&
+                          a.enemies()[i].hp == c.enemies()[i].hp &&
+                          a.enemies()[i].intent.targetPlayer == c.enemies()[i].intent.targetPlayer;
+        }
+        check(enemiesSame, "敌人血量与意图目标逐字段一致");
+    }
+
+    std::printf("%s\n\n", gFailures == before
+                              ? "  [PASS] 双人合作：构造、回合、选目标、确定性"
+                              : "  [FAIL] 双人合作逻辑有问题");
+}
+
 
 int main() {
 #ifdef _WIN32
@@ -3414,6 +3528,7 @@ int main() {
     verifyStagger();
     verifyEvents();
     verifyHistory();
+    verifyCoop();
 
     // 拿真实地图上一场三只怪的战斗来跑，顺便验证 MapData 配得对。
     // 下标 8 是第三层那条「碎岩隧道」，全图里敌人最多的普通战之一。
