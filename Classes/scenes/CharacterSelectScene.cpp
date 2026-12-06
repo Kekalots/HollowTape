@@ -509,13 +509,13 @@ void CharacterSelectScene::showBangboo() {
         _bbCards->addChild(card);
 
         auto* plate = DrawNode::create();
-        plate->drawSolidRect(Vec2(0.0f, 0.0f), Vec2(kBbCardW, kBbCardH),
-                             Color4F(0.074f, 0.081f, 0.100f, 1.0f));
-        plate->drawRect(Vec2(0.0f, 0.0f), Vec2(kBbCardW, kBbCardH),
-                        Color4F(0.17f, 0.19f, 0.22f, 1.0f));
+        UIKit::drawPanel(plate, Vec2(0.0f, 0.0f), Size(kBbCardW, kBbCardH),
+                         Color4F(0.074f, 0.081f, 0.100f, 1.0f), 10.0f,
+                         Color4F(0.17f, 0.19f, 0.22f, 1.0f), 1.0f,
+                         Color4F(0.0f, 0.0f, 0.0f, 0.28f), 2.0f);
         // 顶沿一条暖色细线：八只同一个等级，用同一条线把它们框成一套。
-        plate->drawSolidRect(Vec2(0.0f, kBbCardH - 2.0f), Vec2(kBbCardW, kBbCardH),
-                             Color4F(0.42f, 0.36f, 0.24f, 1.0f));
+        UIKit::drawTopPanel(plate, Vec2(0.0f, kBbCardH - 2.0f), Size(kBbCardW, 2.0f),
+                            Color4F(0.42f, 0.36f, 0.24f, 1.0f), 10.0f);
         card->addChild(plate, 0);
 
         const float artCY = kBbCardH - kBbArtTop - kBbArtSize * 0.5f;
@@ -762,14 +762,10 @@ void CharacterSelectScene::redrawSlots() {
                                 : Color4F(0.072f, 0.079f, 0.098f, 1.0f);
         const Color4F stroke = on ? accentF : Color4F(0.17f, 0.19f, 0.22f, 1.0f);
 
-        slot.frame->drawSolidRect(Vec2(0.0f, 0.0f), Vec2(kPanelW, kPanelH), fill);
-        slot.frame->drawRect(Vec2(0.0f, 0.0f), Vec2(kPanelW, kPanelH), stroke);
-        if (on) {
-            // DrawNode 只有 1px 的 drawRect，没有线宽参数。选中态就多画一圈内描边，
-            // 看上去是 2px；换成画四条实心矩形反而要写四个坐标，不值。
-            slot.frame->drawRect(Vec2(1.0f, 1.0f),
-                                 Vec2(kPanelW - 1.0f, kPanelH - 1.0f), stroke);
-        }
+        // 圆角卡体 + 右下投影；选中态描边加粗（1.5→2.5px），替代原来的双圈。
+        UIKit::drawPanel(slot.frame, Vec2(0.0f, 0.0f), Size(kPanelW, kPanelH), fill,
+                         16.0f, stroke, on ? 2.5f : 1.5f,
+                         Color4F(0.0f, 0.0f, 0.0f, 0.30f), 3.0f);
 
         // 立绘框。图没铺满时，这个框就是「这张卡属于谁」的边界。
         slot.frame->drawSolidRect(Vec2(kArtX, kArtY),
