@@ -486,10 +486,12 @@ Node* PassageScene::makePanel(float cx,
     const Color4F stroke = enabled ? Color4F(accent.r * 0.55f, accent.g * 0.55f,
                                              accent.b * 0.55f, 1.0f)
                                    : Color4F(0.14f, 0.15f, 0.17f, 1.0f);
-    bg->drawSolidRect(Vec2(0.0f, 0.0f), Vec2(kPanelW, kPanelH), fill);
-    bg->drawRect(Vec2(0.0f, 0.0f), Vec2(kPanelW, kPanelH), stroke);
-    bg->drawSolidRect(Vec2(0.0f, kPanelH - 5.0f), Vec2(kPanelW, kPanelH),
-                      enabled ? accent : Color4F(stroke.r, stroke.g, stroke.b, 1.0f));
+    // 圆角面板 + 右下投影；顶部色带只圆顶角，和卡牌是同一套语言。
+    UIKit::drawPanel(bg, Vec2(0.0f, 0.0f), Size(kPanelW, kPanelH), fill, 14.0f,
+                     stroke, 1.5f, Color4F(0.0f, 0.0f, 0.0f, 0.30f), 3.0f);
+    UIKit::drawTopPanel(bg, Vec2(0.0f, kPanelH - 5.0f), Size(kPanelW, 5.0f),
+                        enabled ? accent : Color4F(stroke.r, stroke.g, stroke.b, 1.0f),
+                        14.0f);
     panel->addChild(bg, 0);
 
     const Color3B titleColor = enabled ? Color3B(232, 240, 250) : Color3B(96, 102, 112);
