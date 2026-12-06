@@ -22,14 +22,22 @@ public:
     Socket(const Socket&) = delete;
     Socket& operator=(const Socket&) = delete;
 
+    Socket(Socket&& other) noexcept;
+    Socket& operator=(Socket&& other) noexcept;
+
     // 作为客户端连过去。host 接受点分十进制 IP（如 192.168.1.5）或主机名。
-    bool connect(const std::string& host, int port, std::string& err);
+    // timeoutMs 超时后返回 false（避免填错 IP 时挂死）。
+    bool connect(const std::string& host, int port, std::string& err, int timeoutMs = 5000);
 
     // 作为房主监听。成功后必须再调用 accept() 把连接接进来。
     bool listen(int port, std::string& err);
 
     // 阻塞直到有客户端连进来。out 拿到一条新的已连接 socket。
     bool accept(Socket& out, std::string& err);
+
+    // 非阻塞 accept：有连接排队则成功返回 true；暂时没有连接返回 false 且
+    // err 为空；真实错误返回 false 且 err 非空。用于「可被安全打断」的监听循环。
+    bool acceptNonBlocking(Socket& out, std::string& err);
 
     // 发满 n 字节 / 收满 n 字节。返回 false 表示连接已断。
     bool sendAll(const void* data, int n);
@@ -42,6 +50,10 @@ public:
 
     void close();
     bool isOpen() const { return _open; }
+
+    // 半关闭（双向 shutdown）：能让另一个线程阻塞中的 recv 立即返回 0，
+    // 用于后台接收线程的安全退出。调用后连接不再可收发。
+    void shutdown();
 
 private:
     // Windows 是 SOCKET（UINT_PTR），POSIX 是 int。统一存成 intptr_t，

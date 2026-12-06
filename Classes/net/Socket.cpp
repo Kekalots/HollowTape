@@ -13,6 +13,8 @@
     #include <arpa/inet.h>
     #include <netdb.h>
     #include <unistd.h>
+    #include <fcntl.h>
+    #include <cerrno>
 #endif
 
 namespace net {
@@ -40,6 +42,29 @@ bool parseIpv4(const std::string& host, sockaddr_in& addr) {
     return inet_pton(AF_INET, host.c_str(), &addr.sin_addr) == 1;
 }
 
+// 设置非阻塞模式（connect 超时实现要用）。
+bool setNonBlocking(std::intptr_t fd, bool on) {
+#ifdef _WIN32
+    u_long mode = on ? 1 : 0;
+    return ::ioctlsocket(static_cast<SOCKET>(fd), FIONBIO, &mode) == 0;
+#else
+    int flags = ::fcntl(static_cast<int>(fd), F_GETFL, 0);
+    if (flags < 0) return false;
+    if (on) flags |= O_NONBLOCK;
+    else flags &= ~O_NONBLOCK;
+    return ::fcntl(static_cast<int>(fd), F_SETFL, flags) == 0;
+#endif
+}
+
+// connect 返回「进行中」的判定（非阻塞 socket 的正常表现）。
+bool isConnectInProgress() {
+#ifdef _WIN32
+    return WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+    return errno == EINPROGRESS;
+#endif
+}
+
 } // namespace
 
 Socket::Socket() : _fd(-1), _open(false) {}
@@ -59,7 +84,32 @@ void Socket::close() {
     _open = false;
 }
 
-bool Socket::connect(const std::string& host, int port, std::string& err) {
+Socket::Socket(Socket&& other) noexcept : _fd(other._fd), _open(other._open) {
+    other._fd = -1;
+    other._open = false;
+}
+
+Socket& Socket::operator=(Socket&& other) noexcept {
+    if (this != &other) {
+        close();
+        _fd = other._fd;
+        _open = other._open;
+        other._fd = -1;
+        other._open = false;
+    }
+    return *this;
+}
+
+void Socket::shutdown() {
+    if (!_open) return;
+#ifdef _WIN32
+    ::shutdown(static_cast<SOCKET>(_fd), SD_BOTH);
+#else
+    ::shutdown(static_cast<int>(_fd), SHUT_RDWR);
+#endif
+}
+
+bool Socket::connect(const std::string& host, int port, std::string& err, int timeoutMs) {
     close();
 #ifdef _WIN32
     SOCKET fd = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -68,6 +118,7 @@ bool Socket::connect(const std::string& host, int port, std::string& err) {
     int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) { err = "socket() failed"; return false; }
 #endif
+    std::intptr_t raw = static_cast<std::intptr_t>(fd);
 
     sockaddr_in addr;
     std::memset(&addr, 0, sizeof(addr));
@@ -94,21 +145,77 @@ bool Socket::connect(const std::string& host, int port, std::string& err) {
         freeaddrinfo(res);
     }
 
+    // 非阻塞 connect + select 超时，避免填错 IP 时挂死。
+    setNonBlocking(raw, true);
+    int rc;
 #ifdef _WIN32
-    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
-        ::closesocket(fd);
-        err = "connect() 失败";
-        return false;
-    }
+    rc = ::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
 #else
-    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
-        ::close(fd);
-        err = "connect() 失败";
-        return false;
-    }
+    rc = ::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
 #endif
 
-    _fd = static_cast<std::intptr_t>(fd);
+    if (rc != 0) {
+        if (!isConnectInProgress()) {
+            setNonBlocking(raw, false);
+#ifdef _WIN32
+            ::closesocket(fd);
+#else
+            ::close(fd);
+#endif
+            err = "connect() 失败（目标不可达）";
+            return false;
+        }
+        // 等待可写 = 连接完成或失败。
+        fd_set wfds;
+        FD_ZERO(&wfds);
+#ifdef _WIN32
+        FD_SET(fd, &wfds);
+#else
+        FD_SET(static_cast<int>(fd), &wfds);
+#endif
+        timeval tv;
+        tv.tv_sec = timeoutMs / 1000;
+        tv.tv_usec = (timeoutMs % 1000) * 1000;
+        int sel = ::select(
+#ifdef _WIN32
+            0,
+#else
+            static_cast<int>(fd) + 1,
+#endif
+            nullptr, &wfds, nullptr, &tv);
+        if (sel <= 0) {
+            setNonBlocking(raw, false);
+#ifdef _WIN32
+            ::closesocket(fd);
+#else
+            ::close(fd);
+#endif
+            err = "连接超时";
+            return false;
+        }
+        // 读 SO_ERROR 确认真实结果。
+        int soErr = 0;
+#ifdef _WIN32
+        int soLen = sizeof(soErr);
+        ::getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&soErr), &soLen);
+#else
+        socklen_t soLen = sizeof(soErr);
+        ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &soLen);
+#endif
+        if (soErr != 0) {
+            setNonBlocking(raw, false);
+#ifdef _WIN32
+            ::closesocket(fd);
+#else
+            ::close(fd);
+#endif
+            err = "连接被拒绝";
+            return false;
+        }
+    }
+
+    setNonBlocking(raw, false);
+    _fd = raw;
     _open = true;
     return true;
 }
@@ -179,6 +286,30 @@ bool Socket::accept(Socket& out, std::string& err) {
     out._fd = static_cast<std::intptr_t>(client);
     out._open = true;
     return true;
+}
+
+bool Socket::acceptNonBlocking(Socket& out, std::string& err) {
+    err.clear();
+    if (!_open) { err = "尚未监听"; return false; }
+
+    // 先用 select 判断有没有连接排队，避免阻塞。
+    fd_set rfds;
+    FD_ZERO(&rfds);
+#ifdef _WIN32
+    FD_SET(static_cast<SOCKET>(_fd), &rfds);
+    timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 0;
+    int sel = ::select(0, &rfds, nullptr, nullptr, &tv);
+#else
+    FD_SET(static_cast<int>(_fd), &rfds);
+    timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 0;
+    int sel = ::select(static_cast<int>(_fd) + 1, &rfds, nullptr, nullptr, &tv);
+#endif
+    if (sel <= 0) return false; // 没连接（err 留空表示「暂时没有」）
+    return accept(out, err);
 }
 
 bool Socket::sendAll(const void* data, int n) {
