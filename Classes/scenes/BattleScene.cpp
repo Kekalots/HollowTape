@@ -429,10 +429,9 @@ void BattleScene::drawFoeFrame(FoeView& view, const ht::EnemyState& foe, bool ta
         border = kFoeBorderStun;
     }
 
-    const Vec2 bl(0.0f, 0.0f);
-    const Vec2 tr(kFoeWidth, kFoeHeight);
-    view.frame->drawSolidRect(bl, tr, fill);
-    view.frame->drawRect(bl, tr, border);
+    // 敌人框改圆角卡体 + 右下投影。HP/资源条保持直角，贴在圆角框里即可。
+    UIKit::drawPanel(view.frame, Vec2(0.0f, 0.0f), Size(kFoeWidth, kFoeHeight), fill,
+                     12.0f, border, 1.5f, Color4F(0.0f, 0.0f, 0.0f, 0.28f), 2.5f);
 
     // HP 条：宽度固定，长度按比例，永远在同一位置，方便一眼扫过三个敌人比较。
     const float barL = 18.0f;
