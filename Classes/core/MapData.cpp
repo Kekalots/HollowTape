@@ -238,6 +238,20 @@ const std::vector<MapNode>& rawNodes() {
 
 const std::vector<MapNode>& mapNodes() {
     static const std::vector<MapNode> kList = []() {
+        // 临时验收沙盘：两格图，只为了验「满牌组换牌」和「换乘邦布二选一」。
+        //
+        // 整张切除而不是在原表上加几格，是因为验收要的是「第一场就是普通战」——
+        // 留着原图的话，玩家还要先走到第二行才碰得到战斗。
+        // 敌人的血量和攻击都压到最低：这两格是来看界面的，不是来打的。
+        if (kDebugTestArena) {
+            std::vector<MapNode> arena;
+            arena.push_back({ "调试战斗", NodeKind::Battle, 0, 0.0f, { 1 },
+                              { { "调试木桩", 24, 1, 0, 1 },
+                                { "调试木桩", 24, 1, 0, 1 } }, 0 });
+            arena.push_back({ "调试换乘", NodeKind::Passage, 1, 0.0f, {}, {}, 0 });
+            return arena;
+        }
+
         std::vector<MapNode> list = rawNodes();
         // 调试开关：把入口换成商店，进游戏第一眼就能看货架。
         // 只改副本，不动原表 —— 关掉开关立刻恢复，模拟和测试走的还是正式那张图。

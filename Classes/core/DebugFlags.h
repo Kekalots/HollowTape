@@ -26,4 +26,28 @@ constexpr int kDebugCharacter = 3;
 constexpr bool kDebugSingleCardDeck = false;
 constexpr const char* kDebugSingleCardId = "combo_x_probe";
 
+// —— 临时验收沙盘 ——
+//
+// 打开后这一局的三张图换掉，只留两格：
+//   row 0  普通战斗（两只 24 血的木桩，两下就死）
+//   row 1  换乘节点（回满血 + 升级一张 / 领一只邦布）
+//
+// 起始牌组也会被循环填到上限 22 张，所以第一场打赢之后，
+// 奖励三选一必然走「先删一张再把新的放进来」那条支线。
+//
+// 一次只验两件事：
+//   1) 满牌组点三选一 → 有没有让你删牌 → 删完那张新的在不在牌组里
+//   2) 换乘点「领一只邦布」→ 有没有弹出左右两张卡
+//
+// 验完把这里改回 false，地图和牌组立刻恢复正式配置。
+//
+// 测试构建（build\_build_tests.bat，编译时带 /DHT_TEST_BUILD）会把它当作 false：
+// 那 20 组断言全部是按三张图写的，跑测试时永远看到正式地图，
+// 不受这个开关影响 —— 否则「开沙盘验收」和「跑测试」就没法同时成立。
+#ifdef HT_TEST_BUILD
+constexpr bool kDebugTestArena = false;
+#else
+constexpr bool kDebugTestArena = true;
+#endif
+
 }

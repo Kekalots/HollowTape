@@ -5,6 +5,7 @@
 #include "scenes/RunContext.h"
 #include "ui/UIKit.h"
 
+#include "core/DebugFlags.h"
 #include "core/MapData.h"
 
 USING_NS_CC;
@@ -35,7 +36,10 @@ bool StartScene::init() {
     subtitle->setPosition(Vec2(center.x, center.y + 152.0f));
     addChild(subtitle);
 
-    const bool resumable = RunContext::hasRun();
+    // 沙盘下永远是「开始潜航」：验收要的是「干净的 22 张牌组 + 第一格就是战斗」，
+    // 接着上一次沙盘的话，牌组可能已经被换过、人可能停在换乘点，
+    // 那就不是同一场验收了。存的是单独的 key，正式进度不受影响。
+    const bool resumable = RunContext::hasRun() && !ht::kDebugTestArena;
 
     if (resumable) {
         const ht::RunState& run = RunContext::run();
