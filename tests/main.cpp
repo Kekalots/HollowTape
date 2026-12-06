@@ -3139,7 +3139,9 @@ void verifyEvents() {
                   "压暗的理由要说明白是「凑不起一副牌」");
             check(!thin.removeCard(0), "到下限之后 RunState 也不许再删");
 
-            // 牌组塞满：加牌那一项压暗。
+            // 牌组塞满：加牌那一项照样能点 —— 界面会先让玩家删一张，再把新的
+            // 放进去，和战斗结算后的三选一同一条规则。早先是直接压暗写
+            // 「带不走了」，同一个动作两个入口两种待遇，玩家会当成 bug。
             ht::RunState stuffed = ht::RunState::newRun(31u, ht::CharacterId::Ye);
             int guardFull = 0;
             while (stuffed.deckSize() < ht::RunState::kMaxDeckSize && guardFull < 40) {
@@ -3147,9 +3149,16 @@ void verifyEvents() {
                 ++guardFull;
             }
             check(stuffed.deckSize() == ht::RunState::kMaxDeckSize, "牌组应该塞到上限");
-            check(!ht::eventOptionUsable(stuffed, take, ""), "牌组满了之后加牌必须压暗");
-            check(ht::eventOptionBlockedReason(stuffed, take, "").find("已满") != std::string::npos,
-                  "压暗的理由要写「牌组已满」");
+            check(ht::eventOptionUsable(stuffed, take, ""),
+                  "牌组满了也还能带走一张（先删一张再放入）");
+
+            // 换一套真走一遍：删一张 → 放一张 → 总数回到上限。
+            check(stuffed.removeCard(0), "满牌组应该能删掉一张");
+            check(stuffed.deckSize() == ht::RunState::kMaxDeckSize - 1,
+                  "删完应该少一张");
+            check(stuffed.addCard("quick_slash"), "腾出来的位置应该能放回一张");
+            check(stuffed.deckSize() == ht::RunState::kMaxDeckSize,
+                  "换完之后总数仍旧停在上限上");
         }
     }
 

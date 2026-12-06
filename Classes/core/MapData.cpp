@@ -244,11 +244,10 @@ const std::vector<MapNode>& mapNodes() {
         // 留着原图的话，玩家还要先走到第二行才碰得到战斗。
         // 敌人的血量和攻击都压到最低：这两格是来看界面的，不是来打的。
         if (kDebugTestArena) {
+            // 一格：进门就是回声当铺。起点牌组由 RunContext 填到上限 22 张，
+            // 所以「带走一张」必然落在「牌组已满 → 先删一张」那条路上。
             std::vector<MapNode> arena;
-            arena.push_back({ "调试战斗", NodeKind::Battle, 0, 0.0f, { 1 },
-                              { { "调试木桩", 24, 1, 0, 1 },
-                                { "调试木桩", 24, 1, 0, 1 } }, 0 });
-            arena.push_back({ "调试换乘", NodeKind::Passage, 1, 0.0f, {}, {}, 0 });
+            arena.push_back({ "回声当铺", NodeKind::Event, 0, 0.0f, {}, {}, 0, "pawnshop" });
             return arena;
         }
 

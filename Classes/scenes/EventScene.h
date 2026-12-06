@@ -35,11 +35,13 @@ private:
         Options,   // 三块选项 + 离开
         Purge,     // 牌组清单，删一张
         Take,      // 三张候选，拿一张
+        Swap,      // 牌组清单：牌组满时为「带走一张」腾位置
     };
 
     void buildOptions();
     void buildPurge();
     void buildTake();
+    void buildSwap();
 
     void setMode(Mode mode);
 
@@ -56,6 +58,7 @@ private:
     void choose(int optionIndex);
     void openPurge();
     void openTake();
+    void openSwap();
     void takeCard(int index);
     void leave();
     void finish(const std::string& message, const cocos2d::Color3B& color);
@@ -76,8 +79,16 @@ private:
     // 「带走一张」的三张候选。种子由节点下标派生，退出重进看到的是同一组。
     std::vector<std::string> _cards;
 
+    // 牌组满时选中的那张，暂时搁在这里：先让玩家删掉一张腾位置，
+    // 删完再加回来。空串 = 当前不是在「腾位置」。
+    //
+    // 换牌清单和「忘掉一张」是两张独立的清单，标题不同（那边是「忘掉一张」，
+    // 这边是「先删一张」），也各有各的返回语义 —— 所以不共用一个实例。
+    std::string _pendingCard;
+
     cocos2d::Node* _optionLayer = nullptr;
     ht::DeckList* _purgeList = nullptr;
+    ht::DeckList* _swapList = nullptr;
     cocos2d::Node* _takeLayer = nullptr;
     cocos2d::Node* _leaveButton = nullptr;
     cocos2d::Label* _hint = nullptr;

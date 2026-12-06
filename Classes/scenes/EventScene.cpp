@@ -227,6 +227,9 @@ void EventScene::setMode(Mode mode) {
     if (_purgeList != nullptr) {
         _purgeList->setActive(mode == Mode::Purge);
     }
+    if (_swapList != nullptr) {
+        _swapList->setActive(mode == Mode::Swap);
+    }
     if (_takeLayer != nullptr) {
         _takeLayer->setVisible(mode == Mode::Take);
         if (mode == Mode::Take) {
@@ -238,7 +241,7 @@ void EventScene::setMode(Mode mode) {
 
     // 清单铺到 y≈82，事件那条提示行在 168 —— 会正好压在行中间。
     if (_hint != nullptr) {
-        _hint->setVisible(mode != Mode::Purge);
+        _hint->setVisible(mode != Mode::Purge && mode != Mode::Swap);
     }
 }
 
@@ -322,7 +325,11 @@ void EventScene::buildOptions() {
                 panelTitle = opt.label;
                 accent = toColor4F(CardView::rarityColor(ht::Rarity::Rare));
                 line1 = "三张里挑一张加入牌组";
-                line2 = "档位同精英战　·　A / S";
+                // 牌组满的时候不压暗，但必须在点进去之前就说清楚会发生什么 ——
+                // 玩家点了「带走一张」再发现要删牌，和一开始就知道，是两种心情。
+                line2 = (run.deckSize() >= ht::RunState::kMaxDeckSize)
+                    ? std::string("牌组已满　·　先删一张再放入")
+                    : std::string("档位同精英战　·　A / S");
                 break;
             }
         }
@@ -389,7 +396,11 @@ void EventScene::openTake() {
         return;
     }
     setMode(Mode::Take);
-    setHint("三张里挑一张加入牌组", Color3B(120, 132, 150));
+    const bool deckFull =
+        RunContext::run().deckSize() >= ht::RunState::kMaxDeckSize;
+    setHint(deckFull ? "牌组已满　·　挑一张，再删一张"
+                     : "三张里挑一张加入牌组",
+            Color3B(120, 132, 150));
 }
 
 void EventScene::buildTake() {
@@ -483,8 +494,14 @@ void EventScene::takeCard(int index) {
     }
 
     ht::RunState& run = RunContext::run();
+
+    // 牌组满了：先让玩家删一张腾位置，删完再把这张放进去。
+    //
+    // 早先是直接拒绝（「牌组已满 · 带不走了」）。但战斗结算后的三选一
+    // 已经是「先删再加」，同一个动作在两个入口给出两种待遇，玩家会当成 bug。
     if (run.deckSize() >= ht::RunState::kMaxDeckSize) {
-        setHint("牌组已满　·　带不走了", Color3B(150, 138, 116));
+        _pendingCard = _cards[index];
+        openSwap();
         return;
     }
 
@@ -497,6 +514,70 @@ void EventScene::takeCard(int index) {
 
     finish(StringUtils::format("「%s」已收入牌组", name.c_str()),
            Color3B(150, 220, 180));
+}
+
+void EventScene::openSwap() {
+    if (_busy || !RunContext::hasRun() || _pendingCard.empty()) {
+        return;
+    }
+    if (_swapList == nullptr) {
+        buildSwap();
+    }
+    if (_swapList == nullptr) {
+        // 建不出来就别把玩家关在这一屏：直接收下，addCard 自己会判上限。
+        const std::string picked = _pendingCard;
+        _pendingCard.clear();
+        const ht::CardDef* card = ht::findCard(picked);
+        if (!picked.empty() && RunContext::run().addCard(picked) && card != nullptr) {
+            finish(StringUtils::format("「%s」已收入牌组", card->name.c_str()),
+                   Color3B(150, 220, 180));
+        } else {
+            finish("牌组还是满的　·　这张没能收下", Color3B(190, 130, 120));
+        }
+        return;
+    }
+    setMode(Mode::Swap);
+    // 提示走清单自己那条：这一屏的事件提示行是隐藏的（清单会压到它上面）。
+    _swapList->setHint("先删掉一张，删完这张新牌就进来", Color3B(150, 138, 116));
+}
+
+void EventScene::buildSwap() {
+    ht::RunState& run = RunContext::run();
+    _swapList = ht::DeckList::create(
+        ht::DeckList::Action::Remove, run, "先删一张",
+        StringUtils::format("牌组 %d 张　·　删完就把新牌放进去", run.deckSize()));
+    if (_swapList == nullptr) {
+        return;
+    }
+
+    // 这里给返回：选中的那张还没定下来，玩家随时可以回去换一张别的。
+    _swapList->setOnCancel([this]() {
+        _pendingCard.clear();
+        setMode(Mode::Take);
+        setHint("三张里挑一张加入牌组", Color3B(120, 132, 150));
+    });
+    _swapList->setOnDone([this](const std::string& message) {
+        ht::RunState& run = RunContext::run();
+        const std::string picked = _pendingCard;
+        _pendingCard.clear();
+
+        const ht::CardDef* card = picked.empty() ? nullptr : ht::findCard(picked);
+        if (card == nullptr) {
+            // 没有待换的牌：说明这是纯粹「忘掉一张」那条路（用不到这里，
+            // 但两条路共用同一个回调形状时，兜底比假设安全）。
+            finish(message, Color3B(150, 220, 180));
+            return;
+        }
+        if (!run.addCard(picked)) {
+            finish("牌组还是满的　·　这张没能收下", Color3B(190, 130, 120));
+            return;
+        }
+        finish(StringUtils::format("「%s」已收入牌组　·　%s",
+                                   card->name.c_str(), message.c_str()),
+               Color3B(150, 220, 180));
+    });
+
+    addChild(_swapList, 8);
 }
 
 Node* EventScene::makePanel(float cx,

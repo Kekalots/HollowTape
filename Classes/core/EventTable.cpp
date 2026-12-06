@@ -136,7 +136,11 @@ bool eventOptionUsable(const RunState& run, const EventOption& opt,
             // 界面说能删、结算时却删不动，是最难查的那种不一致。
             return run.alive() && run.deckSize() > RunState::kMinDeckSize;
         case EventAction::GainCard:
-            return run.alive() && run.deckSize() < RunState::kMaxDeckSize;
+            // 牌组满了也照样能点：界面会先让玩家删掉一张，再把新的放进去。
+            // 这和战斗结算后的三选一是同一条规则 —— 两个入口给出两种待遇，
+            // 玩家会以为当铺这一项坏了（之前就是直接压暗、写「带不走了」）。
+            // 真正撑不住的是删到只剩下限：那种情况由界面在删牌时拦。
+            return run.alive();
     }
     return false;
 }
@@ -170,8 +174,7 @@ std::string eventOptionBlockedReason(const RunState& run, const EventOption& opt
             return "牌组只剩 " + std::to_string(run.deckSize()) +
                    " 张　·　再删就凑不起一副牌了";
         case EventAction::GainCard:
-            return "牌组已满（" + std::to_string(RunState::kMaxDeckSize) +
-                   " 张）　·　带不走了";
+            return "现在不能选这一项";
     }
     return "现在不能选这一项";
 }
