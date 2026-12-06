@@ -12,14 +12,7 @@ USING_NS_CC;
 namespace {
 
 const char* kHistoryKey = "hollowtape.history.v1";
-
-// 存档位。沙盘另开一个 key，不和正式局共用 ——
-//
-// 两格沙盘的 path 只有 0 / 1，正式局可能是任何下标。共用同一个 key 的话，
-// 打开沙盘跑一次就把玩家正在打的那一局覆盖了，而他只是想来验一下界面。
-// 分开之后：沙盘随便开、随便清，关掉开关，正式进度原样躺在那儿。
-const char* kSaveKey = ht::kDebugTestArena ? "hollowtape.run.arena"
-                                           : "hollowtape.run.v1";
+const char* kSaveKey = "hollowtape.run.v1";
 
 ht::RunState& sharedRun() {
     static ht::RunState kRun;
@@ -103,24 +96,6 @@ void beginNewRun(ht::CharacterId ch) {
     // 放在这里而不是 RunState::newRun，是为了不波及测试里那些 newRun 断言。
     if (ht::kDebugSingleCardDeck) {
         sharedRun().debugReplaceDeck({ ht::kDebugSingleCardId });
-    }
-    // 临时验收沙盘：把这一局的起手牌循环填到上限。
-    //
-    // 不能直接用 addCard 填 —— 那要走 8 次「合法牌判定」，而且到 22 就停，
-    // 恰好是上限，看不出「满」和「差一张」的区别。这里一次性替换整副牌，
-    // 8 张基础牌循环：8 → 16 → 22，最后一轮只取前 6 张。
-    //
-    // 用基础牌而不是随便塞 S 牌：满牌组换一张的时候，
-    // 玩家得能一眼认出「我删掉的是哪一张、换进来的是哪一张」。
-    if (ht::kDebugTestArena) {
-        const std::vector<std::string> base = sharedRun().deck();
-        std::vector<std::string> fat;
-        if (!base.empty()) {
-            while (static_cast<int>(fat.size()) < ht::RunState::kMaxDeckSize) {
-                fat.push_back(base[fat.size() % base.size()]);
-            }
-        }
-        sharedRun().debugReplaceDeck(fat);
     }
     sharedHasRun() = true;
     saveRun();

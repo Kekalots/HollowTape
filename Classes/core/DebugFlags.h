@@ -26,27 +26,4 @@ constexpr int kDebugCharacter = 3;
 constexpr bool kDebugSingleCardDeck = false;
 constexpr const char* kDebugSingleCardId = "combo_x_probe";
 
-// —— 临时验收沙盘 ——
-//
-// 打开后整张地图换成只有一格：「回声当铺」。
-// 起始牌组同时被循环填到上限 22 张，所以进门就能验这条：
-//
-//   点「带走一张」→ 三张候选（牌组已满，面板上先写着「先删一张再放入」）
-//   → 点一张 → 摊开牌组清单「先删一张」→ 删掉一张
-//   → 刚才那张自动进牌组 → 这一格结束
-//
-// 顺带也能验另外两项（拿钱、忘掉一张）和那个「返回」：在删牌清单里
-// 按返回会回到三张候选，换一张再删。
-//
-// 验完把这里改回 false，地图和牌组立刻恢复正式配置。
-//
-// 测试构建（build\_build_tests.bat，编译时带 /DHT_TEST_BUILD）会把它当作 false：
-// 那 20 组断言全部是按三张图写的，跑测试时永远看到正式地图，
-// 不受这个开关影响 —— 否则「开沙盘验收」和「跑测试」就没法同时成立。
-#ifdef HT_TEST_BUILD
-constexpr bool kDebugTestArena = false;
-#else
-constexpr bool kDebugTestArena = true;
-#endif
-
 }
