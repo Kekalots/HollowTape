@@ -11,11 +11,31 @@ Message makeHello(const std::string& hostName, const std::string& roomName) {
     return m;
 }
 
+Message makeHelloAck() {
+    Message m;
+    m.type = static_cast<int>(MsgType::HelloAck);
+    m.ints.push_back(kProtocolVersion);
+    return m;
+}
+
 Message makeAssignRole(const std::string& roleId, const std::vector<std::string>& deckIds) {
     Message m;
     m.type = static_cast<int>(MsgType::AssignRole);
     m.strs.push_back(roleId);
     m.strs.insert(m.strs.end(), deckIds.begin(), deckIds.end());
+    return m;
+}
+
+Message makeCharacterPick(int characterId) {
+    Message m;
+    m.type = static_cast<int>(MsgType::CharacterPick);
+    m.ints.push_back(characterId);
+    return m;
+}
+
+Message makeReady() {
+    Message m;
+    m.type = static_cast<int>(MsgType::Ready);
     return m;
 }
 
@@ -40,6 +60,13 @@ Message makeEndTurn(int playerIndex) {
     Message m;
     m.type = static_cast<int>(MsgType::EndTurn);
     m.ints.push_back(playerIndex);
+    return m;
+}
+
+Message makeBattleOver(bool won) {
+    Message m;
+    m.type = static_cast<int>(MsgType::BattleOver);
+    m.ints.push_back(won ? 1 : 0);
     return m;
 }
 
