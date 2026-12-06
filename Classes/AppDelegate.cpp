@@ -25,10 +25,11 @@
 #include "AppDelegate.h"
 #include "scenes/RunContext.h"
 #include "scenes/StartScene.h"
+#include "audio/AudioManager.h"
 
 #include <algorithm>
 
-// #define USE_AUDIO_ENGINE 1
+#define USE_AUDIO_ENGINE 1
 
 #if USE_AUDIO_ENGINE
 #include "audio/include/AudioEngine.h"
@@ -168,6 +169,9 @@ bool AppDelegate::applicationDidFinishLaunching() {
 
     // 读一次存档，决定主界面显示「开始潜航」还是「继续深潜」。
     RunContext::loadFromDisk();
+
+    // 预加载全部音效（文件缺失也不会崩，play2d 会静默返回 -1）。
+    AudioManager::init();
 
     // create a scene. it's an autorelease object
     auto scene = StartScene::createScene();

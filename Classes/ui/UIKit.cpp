@@ -1,5 +1,6 @@
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
+#include "audio/AudioManager.h"
 
 #include <algorithm>
 #include <cmath>
@@ -118,6 +119,7 @@ public:
             const bool inside = hitTest(touch->getLocation());
             redraw(false);
             if (inside && _onClick) {
+                AudioManager::playClick();
                 _onClick();
             }
         };

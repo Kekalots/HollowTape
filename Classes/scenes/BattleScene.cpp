@@ -6,6 +6,7 @@
 #include "ui/CardView.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
+#include "audio/AudioManager.h"
 
 #include "core/Economy.h"
 #include "core/MapData.h"
@@ -849,6 +850,8 @@ void BattleScene::resolveCard(int handIndex, int target) {
         return;
     }
 
+    AudioManager::playCard();
+
     // 打出去的那张牌往上飘一点再消失，比「原地蒸发」好读。
     if (handIndex >= 0 && handIndex < static_cast<int>(_cardNodes.size())) {
         Node* played = _cardNodes[handIndex];
@@ -900,6 +903,7 @@ void BattleScene::onEndTurn() {
         DelayTime::create(0.40f),
         CallFunc::create([this]() {
             _battle->endTurn();
+            AudioManager::playEnemy();
             playEvents();
             refreshStatus();
             refreshFoes();
@@ -986,10 +990,12 @@ void BattleScene::playEvents() {
 
         switch (ev.type) {
             case ht::EventType::Damage:
+                AudioManager::playDamage();
                 floatText(ev.text, at, Color3B(238, 118, 118), delay, ax);
                 ++(*slot);
                 break;
             case ht::EventType::Block:
+                AudioManager::playBlock();
                 floatText(ev.text, at, Color3B(118, 196, 232), delay, ax);
                 ++(*slot);
                 break;
@@ -1066,6 +1072,12 @@ void BattleScene::finishBattle() {
 
     ht::RunState& run = RunContext::run();
     const bool won = _battle->won();
+
+    if (won) {
+        AudioManager::playVictory();
+    } else {
+        AudioManager::playDefeat();
+    }
 
     if (won) {
         run.writeBackHp(_battle->playerHp());
