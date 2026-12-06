@@ -1,0 +1,257 @@
+#include "net/Socket.h"
+
+#include <cstring>
+
+#ifdef _WIN32
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+    #pragma comment(lib, "ws2_32.lib")
+#else
+    #include <sys/socket.h>
+    #include <netinet/in.h>
+    #include <netinet/tcp.h>
+    #include <arpa/inet.h>
+    #include <netdb.h>
+    #include <unistd.h>
+#endif
+
+namespace net {
+
+namespace {
+
+// Windows 需要在用 socket 前先 WSAStartup。用一个「首次构造即有副作用」的
+// 静态对象，保证进程里第一次碰 socket 之前已经初始化好。
+#ifdef _WIN32
+struct WinSockInit {
+    WinSockInit() {
+        WSADATA data;
+        WSAStartup(MAKEWORD(2, 2), &data);
+    }
+    ~WinSockInit() {
+        WSACleanup();
+    }
+};
+static WinSockInit g_winsock;
+#endif
+
+// 把点分十进制字符串填进 sockaddr_in。成功返回 true。
+bool parseIpv4(const std::string& host, sockaddr_in& addr) {
+    addr.sin_family = AF_INET;
+    return inet_pton(AF_INET, host.c_str(), &addr.sin_addr) == 1;
+}
+
+} // namespace
+
+Socket::Socket() : _fd(-1), _open(false) {}
+
+Socket::~Socket() {
+    close();
+}
+
+void Socket::close() {
+    if (!_open) return;
+#ifdef _WIN32
+    ::closesocket(static_cast<SOCKET>(_fd));
+#else
+    ::close(static_cast<int>(_fd));
+#endif
+    _fd = -1;
+    _open = false;
+}
+
+bool Socket::connect(const std::string& host, int port, std::string& err) {
+    close();
+#ifdef _WIN32
+    SOCKET fd = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd == INVALID_SOCKET) { err = "socket() failed"; return false; }
+#else
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { err = "socket() failed"; return false; }
+#endif
+
+    sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<unsigned short>(port));
+
+    if (!parseIpv4(host, addr)) {
+        // 不是点分十进制就按主机名解析（局域网里一般直接填 IP，这步是兜底）。
+        addrinfo hints;
+        std::memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* res = nullptr;
+        if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) {
+#ifdef _WIN32
+            ::closesocket(fd);
+#else
+            ::close(fd);
+#endif
+            err = "无法解析主机名: " + host;
+            return false;
+        }
+        addr = *reinterpret_cast<sockaddr_in*>(res->ai_addr);
+        freeaddrinfo(res);
+    }
+
+#ifdef _WIN32
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
+        ::closesocket(fd);
+        err = "connect() 失败";
+        return false;
+    }
+#else
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        ::close(fd);
+        err = "connect() 失败";
+        return false;
+    }
+#endif
+
+    _fd = static_cast<std::intptr_t>(fd);
+    _open = true;
+    return true;
+}
+
+bool Socket::listen(int port, std::string& err) {
+    close();
+#ifdef _WIN32
+    SOCKET fd = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd == INVALID_SOCKET) { err = "socket() failed"; return false; }
+#else
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { err = "socket() failed"; return false; }
+#endif
+
+    // 允许端口被占用后快速重启复用。
+    int yes = 1;
+#ifdef _WIN32
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes), sizeof(yes));
+#else
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+#endif
+
+    sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons(static_cast<unsigned short>(port));
+
+#ifdef _WIN32
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
+        ::closesocket(fd);
+        err = "bind() 失败（端口可能被占用）";
+        return false;
+    }
+    if (::listen(fd, 1) == SOCKET_ERROR) {
+        ::closesocket(fd);
+        err = "listen() 失败";
+        return false;
+    }
+#else
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        ::close(fd);
+        err = "bind() 失败（端口可能被占用）";
+        return false;
+    }
+    if (::listen(fd, 1) != 0) {
+        ::close(fd);
+        err = "listen() 失败";
+        return false;
+    }
+#endif
+
+    _fd = static_cast<std::intptr_t>(fd);
+    _open = true;
+    return true;
+}
+
+bool Socket::accept(Socket& out, std::string& err) {
+    if (!_open) { err = "尚未监听"; return false; }
+#ifdef _WIN32
+    SOCKET client = ::accept(static_cast<SOCKET>(_fd), nullptr, nullptr);
+    if (client == INVALID_SOCKET) { err = "accept() 失败"; return false; }
+#else
+    int client = ::accept(static_cast<int>(_fd), nullptr, nullptr);
+    if (client < 0) { err = "accept() 失败"; return false; }
+#endif
+    out.close();
+    out._fd = static_cast<std::intptr_t>(client);
+    out._open = true;
+    return true;
+}
+
+bool Socket::sendAll(const void* data, int n) {
+    if (!_open || n <= 0) return false;
+    const char* p = static_cast<const char*>(data);
+    int sent = 0;
+    while (sent < n) {
+#ifdef _WIN32
+        int r = ::send(static_cast<SOCKET>(_fd), p + sent, n - sent, 0);
+        if (r == SOCKET_ERROR || r == 0) return false;
+#else
+        ssize_t r = ::send(static_cast<int>(_fd), p + sent, static_cast<size_t>(n - sent), 0);
+        if (r <= 0) return false;
+#endif
+        sent += static_cast<int>(r);
+    }
+    return true;
+}
+
+bool Socket::recvAll(void* data, int n) {
+    if (!_open || n <= 0) return false;
+    char* p = static_cast<char*>(data);
+    int got = 0;
+    while (got < n) {
+#ifdef _WIN32
+        int r = ::recv(static_cast<SOCKET>(_fd), p + got, n - got, 0);
+        if (r == SOCKET_ERROR || r == 0) return false;
+#else
+        ssize_t r = ::recv(static_cast<int>(_fd), p + got, static_cast<size_t>(n - got), 0);
+        if (r <= 0) return false;
+#endif
+        got += static_cast<int>(r);
+    }
+    return true;
+}
+
+bool Socket::sendMessage(const void* data, int n) {
+    if (n < 0) return false;
+    // 4 字节大端长度 + payload。
+    std::uint32_t len = static_cast<std::uint32_t>(n);
+    unsigned char hdr[4];
+    hdr[0] = static_cast<unsigned char>((len >> 24) & 0xFF);
+    hdr[1] = static_cast<unsigned char>((len >> 16) & 0xFF);
+    hdr[2] = static_cast<unsigned char>((len >> 8) & 0xFF);
+    hdr[3] = static_cast<unsigned char>(len & 0xFF);
+    if (!sendAll(hdr, 4)) return false;
+    if (n > 0 && !sendAll(data, n)) return false;
+    return true;
+}
+
+bool Socket::recvMessage(std::vector<char>& out) {
+    unsigned char hdr[4];
+    if (!recvAll(hdr, 4)) return false;
+    std::uint32_t len = (static_cast<std::uint32_t>(hdr[0]) << 24) |
+                        (static_cast<std::uint32_t>(hdr[1]) << 16) |
+                        (static_cast<std::uint32_t>(hdr[2]) << 8) |
+                        static_cast<std::uint32_t>(hdr[3]);
+    // 防御：拒绝离谱的超长消息，避免恶意/错误数据撑爆内存。
+    if (len > (1u << 24)) return false; // 16 MiB 上限
+    out.resize(len);
+    if (len > 0 && !recvAll(out.data(), static_cast<int>(len))) return false;
+    return true;
+}
+
+bool sendString(Socket& sock, const std::string& text) {
+    return sock.sendMessage(text.data(), static_cast<int>(text.size()));
+}
+
+bool recvString(Socket& sock, std::string& out) {
+    std::vector<char> buf;
+    if (!sock.recvMessage(buf)) return false;
+    out.assign(buf.begin(), buf.end());
+    return true;
+}
+
+} // namespace net
