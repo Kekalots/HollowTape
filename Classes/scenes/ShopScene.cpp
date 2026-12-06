@@ -370,10 +370,10 @@ void ShopScene::buildRelicSlot(int index) {
 
     // 一块比卡面暗的底：遗物不该和卡牌抢注意力，它只是这一屏的第二件事。
     auto* panel = DrawNode::create();
-    panel->drawSolidRect(Vec2::ZERO, Vec2(kRelicW, kRelicH),
-                         Color4F(0.07f, 0.08f, 0.10f, 0.92f));
-    panel->drawRect(Vec2::ZERO, Vec2(kRelicW, kRelicH),
-                    Color4F(0.36f, 0.30f, 0.18f, 1.0f));
+    UIKit::drawPanel(panel, Vec2::ZERO, Size(kRelicW, kRelicH),
+                     Color4F(0.07f, 0.08f, 0.10f, 0.92f), 10.0f,
+                     Color4F(0.36f, 0.30f, 0.18f, 1.0f), 1.0f,
+                     Color4F(0.0f, 0.0f, 0.0f, 0.25f), 2.0f);
     root->addChild(panel, 0);
 
     // body 只做「整块一起压暗 / 淡出」的容器，锚点同样在左下角，
