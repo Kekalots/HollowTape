@@ -11,8 +11,6 @@
 #include "core/MapData.h"
 #include "core/RelicTable.h"
 
-#include <algorithm>
-#include <chrono>
 #include <new>
 #include <vector>
 
@@ -22,19 +20,14 @@ namespace {
 
 const float kPanelW = 380.0f;
 const float kPanelH = 240.0f;
-const float kPanelY = 348.0f;
-const float kPanelStep = 420.0f;
+const float kPanelY = 348.0f;     // 面板中心，矩形是 228 ~ 468
+const float kPanelStep = 420.0f;  // 两块面板中心之间的距离
+const float kBackY = 196.0f;
+const float kBackW = 160.0f;
+const float kBackH = 46.0f;
 
 const Color4F kTeal(0.36f, 0.88f, 0.96f, 1.0f);
 const Color4F kGold(0.94f, 0.68f, 0.30f, 1.0f);
-
-// 单调时钟，单位秒。cocos 没有能直接拿来用的 wall clock（utils::getTime
-// 在 4.0 里已经不导出了），而这里要的只是「两次点击隔了多久」，
-// 系统时间被校准时不该影响判断。
-float nowSeconds() {
-    using clock = std::chrono::steady_clock;
-    return std::chrono::duration<float>(clock::now().time_since_epoch()).count();
-}
 
 Color4F toColor4F(const Color3B& c) {
     return Color4F(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f);
@@ -51,6 +44,11 @@ Color3B toColor3B(const Color4F& c) {
         return static_cast<unsigned char>(v * 255.0f);
     };
     return Color3B(channel(c.r), channel(c.g), channel(c.b));
+}
+
+// 面板矩形：以中心点算左下角。三处地方都用它，别各算一遍。
+Rect panelRect(float cx, float cy) {
+    return Rect(cx - kPanelW * 0.5f, cy - kPanelH * 0.5f, kPanelW, kPanelH);
 }
 
 }
@@ -132,6 +130,39 @@ bool PassageScene::init() {
     buildChoice();
     buildRelic();
 
+    // 整场唯一的一个触摸入口。
+    //
+    // 挂在场景根上 = 事件优先级最低：离开按钮、锻打清单（z 更高）都比它先接到，
+    // 它们吞下之后这里根本不会被调用。剩下的空当由这里按 _hits 判定。
+    // 用 true 吞掉：这一屏没有别的下家需要接这一下。
+    auto* listener = EventListenerTouchOneByOne::create();
+    listener->setSwallowTouches(true);
+    listener->onTouchBegan = [this](Touch* touch, Event*) {
+        if (_busy) {
+            return false;
+        }
+        _pressed = findHit(touch->getLocation());
+        return _pressed >= 0;
+    };
+    listener->onTouchEnded = [this](Touch* touch, Event*) {
+        const int pressed = _pressed;
+        _pressed = -1;
+        if (pressed < 0 || pressed >= static_cast<int>(_hits.size())) {
+            return;
+        }
+        // 手指按下之后滑出去了就算了 —— 和按钮的常规手感一致。
+        if (!_hits[pressed].first.containsPoint(touch->getLocation())) {
+            return;
+        }
+        // 先拷一份：动作里会改成另一个模式，_hits 会被整表重建。
+        std::function<void()> action = _hits[pressed].second;
+        if (action) {
+            action();
+        }
+    };
+    Director::getInstance()->getEventDispatcher()
+        ->addEventListenerWithSceneGraphPriority(listener, this);
+
     auto* leaveButton = UIKit::textButton("离开", Size(200.0f, 52.0f), [this]() {
         leave();
     });
@@ -140,13 +171,11 @@ bool PassageScene::init() {
 
     // 两个方向都点不动时的说明要分开写：玩家需要知道是「这张图上没得选了」，
     // 还是「我自己已经拿满了」。
-    const bool canForge = run.hasUpgradable();
-    const bool hasRelic = !_relics.empty();
-    if (!canForge && !hasRelic) {
+    if (!_canForge && !_hasRelic) {
         setHint("邦布已收齐，牌也锻完了　·　只能离开", Color3B(150, 138, 116));
-    } else if (!canForge) {
+    } else if (!_canForge) {
         setHint("所有牌都锻过了　·　领一只邦布，或直接离开", Color3B(150, 138, 116));
-    } else if (!hasRelic) {
+    } else if (!_hasRelic) {
         setHint("已获得全部邦布　·　升级一张牌，或直接离开", Color3B(150, 138, 116));
     } else {
         setHint("只能选一项　·　升级一张牌，或领一只邦布", Color3B(120, 132, 150));
@@ -165,25 +194,44 @@ void PassageScene::setMode(Mode mode) {
         _forge->setActive(mode == Mode::Forge);
     }
 
-    // 可见性只管绘制。三层必须各自显式开或关：
-    // 原来写成 if (Choice) { resume A; pause B; } else { pause A; resume B; }
-    // —— 进锻打（第三层）走的是 else，于是邦布层被顺手 resume 了。
-    // 它看不见，但监听是活的，坐标又和选项面板重叠，一样会接住点击。
-    auto* dispatcher = Director::getInstance()->getEventDispatcher();
-    if (mode == Mode::Choice) {
-        dispatcher->resumeEventListenersForTarget(_choiceLayer, true);
-    } else {
-        dispatcher->pauseEventListenersForTarget(_choiceLayer, true);
+    rebuildHits();
+}
+
+void PassageScene::rebuildHits() {
+    _hits.clear();
+    _pressed = -1;
+
+    if (_mode == Mode::Choice) {
+        _hits.push_back(Hit(_rectForge, [this]() {
+            if (!_canForge) {
+                setHint("所有牌都锻过了　·　去领一只邦布吧", Color3B(150, 138, 116));
+                return;
+            }
+            openForge();
+        }));
+        _hits.push_back(Hit(_rectRelic, [this]() {
+            if (!_hasRelic) {
+                setHint("已获得全部邦布　·　这里没有可拿的了", Color3B(150, 138, 116));
+                return;
+            }
+            openRelic();
+        }));
+    } else if (_mode == Mode::Relic) {
+        for (int i = 0; i < static_cast<int>(_relicCardRects.size()); ++i) {
+            _hits.push_back(Hit(_relicCardRects[i], [this, i]() { pickRelic(i); }));
+        }
+        _hits.push_back(Hit(_rectBack, [this]() { backToChoice(); }));
     }
-    if (mode == Mode::Relic) {
-        dispatcher->resumeEventListenersForTarget(_relicLayer, true);
-        // 记一笔时刻。同一次触摸的 ended 有可能顺着 dispatch 列表
-        // 继续落到刚被 resume 的面板上，那一落就是「点开界面 = 直接领走」。
-        // 光靠暂停挡不住这一下，因为恢复正好发生在处理这次触摸的过程中。
-        _relicOpenedAt = nowSeconds();
-    } else {
-        dispatcher->pauseEventListenersForTarget(_relicLayer, true);
+    // Forge 模式留空：那一屏的点击归 DeckList 自己管。
+}
+
+int PassageScene::findHit(const Vec2& p) const {
+    for (int i = 0; i < static_cast<int>(_hits.size()); ++i) {
+        if (_hits[i].first.containsPoint(p)) {
+            return i;
+        }
     }
+    return -1;
 }
 
 void PassageScene::buildChoice() {
@@ -200,45 +248,35 @@ void PassageScene::buildChoice() {
             ++upgradable;
         }
     }
-    const bool canForge = run.hasUpgradable();
+    _canForge = run.hasUpgradable();
+    _hasRelic = !_relics.empty();
 
+    const float forgeCx = cx0 - kPanelStep * 0.5f;
+    _rectForge = panelRect(forgeCx, kPanelY);
     Node* forgePanel = makePanel(
-        cx0 - kPanelStep * 0.5f,
+        forgeCx,
         "升级一张牌",
-        canForge ? std::string("把牌组里的一张换成升级形态")
-                 : std::string("所有牌都已是升级形态"),
-        canForge ? StringUtils::format("可锻 %d 张", upgradable)
-                 : std::string("这里没有可锻的牌"),
-        canForge, kTeal,
-        [this, canForge]() {
-            if (!canForge) {
-                setHint("所有牌都锻过了　·　去领一只邦布吧", Color3B(150, 138, 116));
-                return;
-            }
-            openForge();
-        });
+        _canForge ? std::string("把牌组里的一张换成升级形态")
+                  : std::string("所有牌都已是升级形态"),
+        _canForge ? StringUtils::format("可锻 %d 张", upgradable)
+                  : std::string("这里没有可锻的牌"),
+        _canForge, kTeal);
     _choiceLayer->addChild(forgePanel, 0);
 
-    const bool hasRelic = !_relics.empty();
     // 池里只剩一只时不能写「两件里挑一件」：那块面板点进去只有一张卡，
     // 和面板上写的东西对不上，玩家会以为界面坏了。
-    const std::string relicLine1 = !hasRelic
+    const std::string relicLine1 = !_hasRelic
         ? std::string("八只都已经在你身上")
         : (_relics.size() >= 2 ? std::string("两件里挑一件")
                                : std::string("只剩这一只了"));
+    const float relicCx = cx0 + kPanelStep * 0.5f;
+    _rectRelic = panelRect(relicCx, kPanelY);
     Node* relicPanel = makePanel(
-        cx0 + kPanelStep * 0.5f,
-        hasRelic ? std::string("领一只邦布") : std::string("已获得全部邦布"),
+        relicCx,
+        _hasRelic ? std::string("领一只邦布") : std::string("已获得全部邦布"),
         relicLine1,
-        hasRelic ? std::string("带走一只上路") : std::string("这里没有可拿的了"),
-        hasRelic, kGold,
-        [this, hasRelic]() {
-            if (!hasRelic) {
-                setHint("已获得全部邦布　·　这里没有可拿的了", Color3B(150, 138, 116));
-                return;
-            }
-            openRelic();
-        });
+        _hasRelic ? std::string("带走一只上路") : std::string("这里没有可拿的了"),
+        _hasRelic, kGold);
     _choiceLayer->addChild(relicPanel, 0);
 }
 
@@ -252,20 +290,12 @@ void PassageScene::buildRelic() {
     const Size visible = Director::getInstance()->getVisibleSize();
     const float cx0 = origin.x + visible.width * 0.5f;
 
-    // 全屏暗底。它有两个用处：
-    //   1) 视觉上把「这是另一屏」说清楚 —— 邦布层和选项层叠在同一组坐标上，
-    //      没有暗底的话两张图看起来一样，玩家分不清自己点进了哪一层。
-    //   2) 吞掉面板之间的那几条缝。缝里漏下去的点击会干脆落到下面的
-    //      「升级一张牌」上，一次点击做出两个决定。
+    // 全屏暗底：视觉上把「这是另一屏」说清楚 —— 邦布层和选项层叠在同一组坐标上，
+    // 没有暗底的话两张图看起来一样，玩家分不清自己点进了哪一层。
+    // 它只管画面：点击的隔离现在由上层的 _hits 表负责，不需要它吞触摸。
     auto* veil = LayerColor::create(Color4B(4, 5, 8, 190), visible.width, visible.height);
     veil->setPosition(origin);
     _relicLayer->addChild(veil, -2);
-
-    auto* veilListener = EventListenerTouchOneByOne::create();
-    veilListener->setSwallowTouches(true);
-    veilListener->onTouchBegan = [](Touch*, Event*) { return true; };
-    Director::getInstance()->getEventDispatcher()
-        ->addEventListenerWithSceneGraphPriority(veilListener, veil);
 
     // 548 是标题（628）与副标题（584）下面那一条空带。
     // 原来按 visible.height * 0.72 算，落到 734 —— 在 720 高的设计分辨率外面，
@@ -280,6 +310,7 @@ void PassageScene::buildRelic() {
     tip->setPosition(Vec2(cx0, 548.0f));
     _relicLayer->addChild(tip, 1);
 
+    _relicCardRects.clear();
     for (int i = 0; i < count; ++i) {
         const ht::RelicDef* relic = ht::findRelic(_relics[i]);
         if (relic == nullptr) {
@@ -289,25 +320,22 @@ void PassageScene::buildRelic() {
         // 「两只合并成一个」不需要另写一套布局。
         const float cx = cx0 + (static_cast<float>(i) -
                                 (static_cast<float>(count) - 1.0f) * 0.5f) * kPanelStep;
+        _relicCardRects.push_back(panelRect(cx, kPanelY));
         Node* panel = makePanel(cx, relic->name,
                                 StringUtils::format("邦布　·　%s", relic->glyph.c_str()),
                                 relic->text, true,
-                                toColor4F(CardView::rarityColor(relic->tier)),
-                                [this, i]() { pickRelic(i); });
+                                toColor4F(CardView::rarityColor(relic->tier)));
         _relicLayer->addChild(panel, 0);
     }
 
-    auto* back = UIKit::textButton("再看看", Size(160.0f, 46.0f), [this]() {
-        if (_busy) {
-            return;
-        }
-        setMode(Mode::Choice);
-        setHint("只能选一项　·　升级一张牌，或领一只邦布", Color3B(120, 132, 150));
+    auto* back = UIKit::textButton("再看看", Size(kBackW, kBackH), [this]() {
+        backToChoice();
     });
     // 面板下沿是 228，提示行在 168，所以这颗按钮只能落在 196 这一带。
     // 别挪到 92：那里是场景根上的「离开」，两者会叠成一颗。
-    back->setPosition(Vec2(cx0, 196.0f));
+    back->setPosition(Vec2(cx0, kBackY));
     _relicLayer->addChild(back, 10);
+    _rectBack = Rect(cx0 - kBackW * 0.5f, kBackY - kBackH * 0.5f, kBackW, kBackH);
 }
 
 void PassageScene::buildForge() {
@@ -331,6 +359,7 @@ void PassageScene::buildForge() {
         close(message, CardView::upgradedColor());
     });
     addChild(_forge, 6);
+    _forge->setActive(false);
 }
 
 void PassageScene::openRelic() {
@@ -346,6 +375,14 @@ void PassageScene::openRelic() {
                 ? "两件里只能带走一件"
                 : "八只里只剩这一只了",
             Color3B(150, 138, 116));
+}
+
+void PassageScene::backToChoice() {
+    if (_busy) {
+        return;
+    }
+    setMode(Mode::Choice);
+    setHint("只能选一项　·　升级一张牌，或领一只邦布", Color3B(120, 132, 150));
 }
 
 void PassageScene::openForge() {
@@ -372,13 +409,7 @@ void PassageScene::pickRelic(int index) {
     if (_busy) {
         return;
     }
-    // 只在邦布层上是有效点击。选项层的面板和这里位置重叠，
-    // 一次触摸如果顺到了这里，_mode 已经变成 Relic 了也拦不住 ——
-    // 所以还要看时间：刚打开的那 0.25 秒内一律不算数。
     if (_mode != Mode::Relic) {
-        return;
-    }
-    if (nowSeconds() - _relicOpenedAt < 0.25f) {
         return;
     }
     if (index < 0 || index >= static_cast<int>(_relics.size())) {
@@ -410,6 +441,8 @@ void PassageScene::close(const std::string& message, const Color3B& color) {
         return;
     }
     _busy = true;
+    _pressed = -1;
+    _hits.clear();
 
     setHint(message, color);
 
@@ -440,8 +473,7 @@ Node* PassageScene::makePanel(float cx,
                               const std::string& line1,
                               const std::string& line2,
                               bool enabled,
-                              const Color4F& accent,
-                              const std::function<void()>& onClick) {
+                              const Color4F& accent) {
     auto* panel = Node::create();
     panel->setContentSize(Size(kPanelW, kPanelH));
     panel->setAnchorPoint(Vec2(0.0f, 0.0f));
@@ -474,22 +506,6 @@ Node* PassageScene::makePanel(float cx,
     auto* l2 = UIKit::label(line2, 19, line2Color);
     l2->setPosition(Vec2(kPanelW * 0.5f, 74.0f));
     panel->addChild(l2, 2);
-
-    auto* listener = EventListenerTouchOneByOne::create();
-    listener->setSwallowTouches(true);
-    listener->onTouchBegan = [panel](Touch* touch, Event*) {
-        const Vec2 local = panel->convertToNodeSpace(touch->getLocation());
-        return Rect(0.0f, 0.0f, kPanelW, kPanelH).containsPoint(local);
-    };
-    listener->onTouchEnded = [panel, onClick](Touch* touch, Event*) {
-        const Vec2 local = panel->convertToNodeSpace(touch->getLocation());
-        // 压暗的选项也接这一下：不推进流程，但要说清楚为什么点不动。
-        if (Rect(0.0f, 0.0f, kPanelW, kPanelH).containsPoint(local) && onClick) {
-            onClick();
-        }
-    };
-    Director::getInstance()->getEventDispatcher()
-        ->addEventListenerWithSceneGraphPriority(listener, panel);
 
     return panel;
 }

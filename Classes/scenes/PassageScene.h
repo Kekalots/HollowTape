@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ht {
@@ -38,32 +39,36 @@ private:
         Forge,    // 牌组清单，选一张锻。单向：进来就没有返回
     };
 
+    // 一块可以点的区域 + 点下去要做的事。
+    //
+    // 整场只有一个触摸监听器（挂在场景根上，z 最低），命中谁由这张表决定。
+    // 之前是「每个面板自己挂监听，再用 pause/resume 让两层互斥」，
+    // 结果两层都不响应 —— 引擎的 EventDispatcher 只按 paused 过滤，
+    // 而 pause 的时机又落在同一次触摸的分发过程里，谁先谁后全看节点顺序，
+    // 换乘页因此在「点不动」和「点一下白得一只」之间来回跳。
+    // 一个入口、一张表，就没有第二个人能抢这一下。
+    using Hit = std::pair<cocos2d::Rect, std::function<void()>>;
+
     void buildChoice();
     void buildRelic();
     void buildForge();
 
-    // 一块 380×240 的选项面板，返回的 Node 以左下角为原点。
+    // 一块 380×240 的选项面板。只画，不接触摸。
     cocos2d::Node* makePanel(float cx,
                              const std::string& title,
                              const std::string& line1,
                              const std::string& line2,
                              bool enabled,
-                             const cocos2d::Color4F& accent,
-                             const std::function<void()>& onClick);
+                             const cocos2d::Color4F& accent);
 
-    // 切换这一屏显示哪一层，并同时挂起 / 恢复触摸。
-    //
-    // 只 setVisible 会把点击漏给下层：引擎的触摸分发不看节点可见性
-    // （EventDispatcher 只过滤 paused），而邦布面板和「领一只邦布」
-    // 那块选项是叠在一起摆的 —— 点一下会同时触发「打开面板」和
-    // 「选中第一只」，表现就是点一下就白得一只邦布，二选一界面压根不出现。
-    //
-    // 三层互斥，不是「这个开那个关」：进锻打时两个面板层都必须停掉，
-    // 只写 if/else 会有一边被 resume 回来，那层看不见，监听却是活的。
+    // 切屏：换显示，并按当前模式重排可点区域。
     void setMode(Mode mode);
+    void rebuildHits();
+    int findHit(const cocos2d::Vec2& p) const;
 
     void openRelic();
     void pickRelic(int index);
+    void backToChoice();
     void openForge();
     void leave();
 
@@ -74,12 +79,19 @@ private:
     Mode _mode = Mode::Choice;
     bool _busy = false;
 
-    // 邦布层被打开的时刻。选中的回调要等过了这个时刻 0.25 秒才认，
-    // 用来挡掉「打开这一下」本身顺着 dispatch 列表落到面板上的那一次触摸。
-    float _relicOpenedAt = 0.0f;
-
     // 这一格抽出来的两只邦布。空 = 八只已经全拿到了。
     std::vector<std::string> _relics;
+
+    bool _canForge = false;
+    bool _hasRelic = false;
+
+    std::vector<Hit> _hits;
+    int _pressed = -1;
+
+    cocos2d::Rect _rectForge;
+    cocos2d::Rect _rectRelic;
+    cocos2d::Rect _rectBack;
+    std::vector<cocos2d::Rect> _relicCardRects;
 
     cocos2d::Node* _choiceLayer = nullptr;
     cocos2d::Node* _relicLayer = nullptr;
