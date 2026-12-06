@@ -9,9 +9,12 @@ namespace ht {
 
 namespace {
 
-// 价格表。「打完 3 场普通战 + 1 场精英」大约有 110 金币，
-// 于是 A 级（95）刚好是「这一次能买、但买了就什么都不剩」的位置。
-// 这个价位是刻意卡出来的：让玩家在商店里有真实的取舍，而不是随便点。
+// 价格表。
+//
+// 上一版「打完 3 场普通战 + 1 场精英」只有约 110 金币，于是每一次进商店
+// 都只能看一眼那张 95 的 A 然后空手出来 —— 商店变成了装饰品。
+// 现在的战斗收入是「3 场普通 + 1 场精英 ≈ 170」，A 级刚好落在
+// 「攒一攒买得起、但不是每次都能买」的位置：这才是真实的取舍。
 const int kPriceCommon = 40;
 const int kPriceUncommon = 60;
 const int kPriceRare = 95;
@@ -24,18 +27,21 @@ int coinReward(NodeKind kind, std::uint32_t seed) {
 
     switch (kind) {
         case NodeKind::Battle:
-            return 18 + rng.range(0, 7);
+            // 30~39。一趟跑下来普通战最多，它是这条经济的地基 ——
+            // 地基太低，商店里的每一张牌都成了「下次再来」。
+            return 30 + rng.range(0, 9);
         case NodeKind::Elite:
-            return 40 + rng.range(0, 10);
+            // 60~72。精英战本来就该是「打一场抵两场」，
+            // 顺手把商店里那张 A 变成打完就能拿的东西。
+            return 60 + rng.range(0, 12);
         case NodeKind::Boss:
-            // 打完首领这一局就结束了，金币无处可花。
-            // 仍然给一个正数而不是 0，是为了让「奖励数值」这条曲线在日志里不断档；
-            // 调用侧本来就会在通关分支提前返回，不会真的发出去。
-            return 80;
+            // 首领真的会发钱了：前两张图的首领打完还要买牌进下一层。
+            // 第三张图的首领赢了直接通关，这一笔拿不到（调用侧提前返回）。
+            return 100;
         case NodeKind::Rest:
         case NodeKind::Shop:
-        case NodeKind::Passage:  // 换乘给的是牌和邦布，不给钱
-        case NodeKind::Event:   // 事件给的是血和遗物，不给钱 —— 这是它和战斗的分别
+        case NodeKind::Passage:  // 换乘给的是升级和邦布，不给钱
+        case NodeKind::Event:   // 事件给的是血、牌、遗物或它自己那笔钱 —— 不走这条
             break;
     }
     return 0;

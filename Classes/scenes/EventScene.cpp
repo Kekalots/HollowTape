@@ -4,11 +4,14 @@
 #include "scenes/RunContext.h"
 #include "scenes/StartScene.h"
 #include "ui/CardView.h"
+#include "ui/DeckList.h"
 #include "ui/UIKit.h"
 
 #include "core/CharacterTable.h"
 #include "core/MapData.h"
 #include "core/RelicTable.h"
+#include "core/Rewards.h"
+#include "core/RunState.h"
 
 #include <algorithm>
 #include <new>
@@ -22,6 +25,11 @@ const float kPanelW = 380.0f;
 const float kPanelH = 240.0f;
 const float kPanelY = 348.0f;      // 面板中心的高度
 const float kPanelStep = 420.0f;   // 相邻两块中心的距离（380 + 40 的间隙）
+
+const float kCardWidth = 200.0f;
+const float kCardHeight = 270.0f;
+const float kCardSpacing = 236.0f;
+const float kCardY = 336.0f;
 
 const Color4F kTeal(0.36f, 0.88f, 0.96f, 1.0f);
 const Color4F kGold(0.94f, 0.68f, 0.30f, 1.0f);
@@ -144,11 +152,110 @@ bool EventScene::init() {
                 }
             }
         }
+
+        // 「带走一张」的三张候选。池子和精英战同一档，因为在位置上它换掉的就是
+        // 一场精英：不走战斗，拿战斗该给的那一档。
+        bool wantsCard = false;
+        for (const ht::EventOption& opt : _def->options) {
+            if (opt.action == ht::EventAction::GainCard) {
+                wantsCard = true;
+                break;
+            }
+        }
+        if (wantsCard) {
+            const std::uint32_t seed = run.seed() +
+                static_cast<std::uint32_t>(_nodeIndex + 1) * 660733u + 71u;
+            _cards = ht::rollRewards(ht::rewardPoolFor(ht::NodeKind::Elite), seed, 3,
+                                     run.character());
+        }
     }
 
-    // —— 选项面板 ——
+    _optionLayer = Node::create();
+    addChild(_optionLayer, 6);
+
+    buildOptions();
+
+    // —— 离开 ——
+    // 每个事件都必须能走开，所以它不写进数据表，由界面统一给。
+    // 位置放在最下面中间：那几块面板是「做什么」，这个是「什么都不做」，
+    // 分开摆才不会有人手滑。
+    _leaveButton = UIKit::textButton("离开", Size(200.0f, 52.0f), [this]() {
+        leave();
+    });
+    _leaveButton->setPosition(Vec2(center.x, origin.y + 92.0f));
+    _optionLayer->addChild(_leaveButton, 10);
+
+    // 默认提示：说明这一格能用掉一次，用完就走。
+    // 有不能点的选项时，第一句就要说清为什么 —— 别让他先点一下再知道。
+    std::string blocked;
+    for (int i = 0; i < count; ++i) {
+        if (!ht::eventOptionUsable(run, _def->options[i], _optionRelics[i])) {
+            blocked = ht::eventOptionBlockedReason(run, _def->options[i], _optionRelics[i]);
+            break;
+        }
+    }
+    if (count == 0) {
+        setHint("这一格什么也没有留下　·　直接离开", Color3B(120, 120, 120));
+    } else if (!blocked.empty()) {
+        setHint(blocked, Color3B(150, 138, 116));
+    } else {
+        setHint("只能选一项　·　选完这一格就结束了", Color3B(120, 132, 150));
+    }
+
+    setMode(Mode::Options);
+    return true;
+}
+
+void EventScene::setMode(Mode mode) {
+    _mode = mode;
+
+    // 可见性不代表可点：三块面板和牌组清单摆在同一片区域，
+    // 不挂起的话，点清单上的一行会同时触发底下的选项。
+    //
+    // 恢复必须显式调 resume —— recursive 的挂起连子节点的监听一起停，
+    // 再 pause 一次只会更停，解不开。
+    auto* dispatcher = Director::getInstance()->getEventDispatcher();
+
+    if (_optionLayer != nullptr) {
+        _optionLayer->setVisible(mode == Mode::Options);
+        if (mode == Mode::Options) {
+            dispatcher->resumeEventListenersForTarget(_optionLayer, true);
+        } else {
+            dispatcher->pauseEventListenersForTarget(_optionLayer, true);
+        }
+    }
+    if (_purgeList != nullptr) {
+        _purgeList->setActive(mode == Mode::Purge);
+    }
+    if (_takeLayer != nullptr) {
+        _takeLayer->setVisible(mode == Mode::Take);
+        if (mode == Mode::Take) {
+            dispatcher->resumeEventListenersForTarget(_takeLayer, true);
+        } else {
+            dispatcher->pauseEventListenersForTarget(_takeLayer, true);
+        }
+    }
+
+    // 清单铺到 y≈82，事件那条提示行在 168 —— 会正好压在行中间。
+    if (_hint != nullptr) {
+        _hint->setVisible(mode != Mode::Purge);
+    }
+}
+
+void EventScene::buildOptions() {
+    if (_def == nullptr) {
+        return;
+    }
+
+    ht::RunState& run = RunContext::run();
+    const Size visible = Director::getInstance()->getVisibleSize();
+    const Vec2 origin = Director::getInstance()->getVisibleOrigin();
+    const Vec2 center(origin.x + visible.width * 0.5f,
+                      origin.y + visible.height * 0.5f);
+
+    const int count = static_cast<int>(_def->options.size());
+
     // 三块以内都按同一套间距排（两块就是左右各一，三块居中展开）。
-    // 现在的事件最多两块，但布局按数量算，将来加第三个选项不用改这里。
     for (int i = 0; i < count; ++i) {
         const ht::EventOption& opt = _def->options[i];
         const std::string& relicId = _optionRelics[i];
@@ -196,6 +303,28 @@ bool EventScene::init() {
                 }
                 break;
             }
+            case ht::EventAction::GainCoins: {
+                panelTitle = opt.label;
+                accent = kGold;
+                line1 = StringUtils::format("获得 %d 金币", opt.coins);
+                line2 = StringUtils::format("¥ %d → %d", run.coins(),
+                                            run.coins() + opt.coins);
+                break;
+            }
+            case ht::EventAction::PurgeCard: {
+                panelTitle = opt.label;
+                accent = kTeal;
+                line1 = "从牌组里删掉一张牌";
+                line2 = StringUtils::format("牌组 %d 张　·　删完更薄", run.deckSize());
+                break;
+            }
+            case ht::EventAction::GainCard: {
+                panelTitle = opt.label;
+                accent = toColor4F(CardView::rarityColor(ht::Rarity::Rare));
+                line1 = "三张里挑一张加入牌组";
+                line2 = "档位同精英战　·　A / S";
+                break;
+            }
         }
 
         const float cx = center.x +
@@ -205,37 +334,169 @@ bool EventScene::init() {
                                 [this, i]() {
             choose(i);
         });
-        addChild(panel, 6);
+        _optionLayer->addChild(panel, 0);
+    }
+}
+
+void EventScene::openPurge() {
+    if (_busy || !RunContext::hasRun()) {
+        return;
+    }
+    if (_purgeList == nullptr) {
+        buildPurge();
+    }
+    if (_purgeList == nullptr) {
+        return;
+    }
+    setMode(Mode::Purge);
+}
+
+void EventScene::buildPurge() {
+    ht::RunState& run = RunContext::run();
+    _purgeList = ht::DeckList::create(
+        ht::DeckList::Action::Remove, run, "忘掉一张",
+        StringUtils::format("牌组 %d 张　·　HP %d / %d", run.deckSize(),
+                            run.hp(), run.maxHp()));
+    if (_purgeList == nullptr) {
+        return;
     }
 
-    // —— 离开 ——
-    // 每个事件都必须能走开，所以它不写进数据表，由界面统一给。
-    // 位置放在最下面中间：那两块面板是「做什么」，这个是「什么都不做」，
-    // 分开摆才不会有人手滑。
-    auto* leaveButton = UIKit::textButton("离开", Size(200.0f, 52.0f), [this]() {
-        leave();
-    });
-    leaveButton->setPosition(Vec2(center.x, origin.y + 92.0f));
-    addChild(leaveButton, 10);
-
-    // 默认提示：说明这一格能用掉一次，用完就走。
-    // 有不能点的选项时，第一句就要说清为什么 —— 别让他先点一下再知道。
-    std::string blocked;
-    for (int i = 0; i < count; ++i) {
-        if (!ht::eventOptionUsable(run, _def->options[i], _optionRelics[i])) {
-            blocked = ht::eventOptionBlockedReason(run, _def->options[i], _optionRelics[i]);
-            break;
-        }
-    }
-    if (count == 0) {
-        setHint("这一格什么也没有留下　·　直接离开", Color3B(120, 120, 120));
-    } else if (!blocked.empty()) {
-        setHint(blocked, Color3B(150, 138, 116));
-    } else {
+    // 事件里给一个返回：这里的三个选项是并列的待遇，不该因为点了「忘掉一张」
+    // 就再也看不到另外两项。换乘节点那边相反 —— 那里是二选一，点了就是承诺。
+    _purgeList->setOnCancel([this]() {
+        setMode(Mode::Options);
         setHint("只能选一项　·　选完这一格就结束了", Color3B(120, 132, 150));
+    });
+    _purgeList->setOnDone([this](const std::string& message) {
+        finish(message, Color3B(150, 220, 180));
+    });
+
+    addChild(_purgeList, 7);
+}
+
+void EventScene::openTake() {
+    if (_busy || !RunContext::hasRun()) {
+        return;
+    }
+    if (_cards.empty()) {
+        setHint("这里没有可以带走的东西", Color3B(150, 138, 116));
+        return;
+    }
+    if (_takeLayer == nullptr) {
+        buildTake();
+    }
+    if (_takeLayer == nullptr) {
+        return;
+    }
+    setMode(Mode::Take);
+    setHint("三张里挑一张加入牌组", Color3B(120, 132, 150));
+}
+
+void EventScene::buildTake() {
+    const int count = static_cast<int>(_cards.size());
+    if (count <= 0) {
+        return;
     }
 
-    return true;
+    _takeLayer = Node::create();
+    addChild(_takeLayer, 7);
+
+    const Size visible = Director::getInstance()->getVisibleSize();
+    const Vec2 origin = Director::getInstance()->getVisibleOrigin();
+    const Vec2 center(origin.x + visible.width * 0.5f,
+                      origin.y + visible.height * 0.5f);
+
+    ht::RunState& run = RunContext::run();
+
+    for (int i = 0; i < count; ++i) {
+        const ht::CardDef* card = ht::findCard(_cards[i]);
+        if (card == nullptr) {
+            continue;
+        }
+
+        const float x = center.x +
+            (static_cast<float>(i) - (static_cast<float>(count) - 1.0f) * 0.5f) * kCardSpacing;
+
+        Node* face = CardView::create(*card, Size(kCardWidth, kCardHeight), false);
+        face->setAnchorPoint(Vec2(0.5f, 0.5f));
+        face->setPosition(Vec2(x, kCardY));
+        _takeLayer->addChild(face, 2);
+
+        // 品质写在卡上面：「这是 A 还是 S」比卡面任何一行都更能决定要不要拿。
+        const Color3B accent = CardView::rarityColor(card->rarity);
+        auto* rarityLabel = UIKit::label(
+            StringUtils::format("%s 级　·　%s", ht::rarityLetter(card->rarity),
+                                ht::rarityName(card->rarity)),
+            card->rarity == ht::Rarity::Legendary ? 26 : 24, accent);
+        rarityLabel->setPosition(Vec2(x, kCardY + kCardHeight * 0.5f + 34.0f));
+        _takeLayer->addChild(rarityLabel, 2);
+
+        const int owned = run.countCard(_cards[i]);
+        auto* ownedLabel = UIKit::label(
+            owned > 0 ? StringUtils::format("牌组中已有 ×%d", owned)
+                      : std::string("牌组中没有"),
+            18, owned > 0 ? Color3B(126, 140, 158) : Color3B(98, 116, 108));
+        ownedLabel->setPosition(Vec2(x, kCardY - kCardHeight * 0.5f - 26.0f));
+        _takeLayer->addChild(ownedLabel, 2);
+
+        auto* listener = EventListenerTouchOneByOne::create();
+        listener->setSwallowTouches(true);
+        listener->onTouchBegan = [face](Touch* touch, Event*) {
+            const Vec2 local = face->convertToNodeSpace(touch->getLocation());
+            if (!Rect(0.0f, 0.0f, kCardWidth, kCardHeight).containsPoint(local)) {
+                return false;
+            }
+            face->setScale(1.03f);
+            return true;
+        };
+        listener->onTouchEnded = [this, face, i](Touch* touch, Event*) {
+            face->setScale(1.0f);
+            const Vec2 local = face->convertToNodeSpace(touch->getLocation());
+            if (Rect(0.0f, 0.0f, kCardWidth, kCardHeight).containsPoint(local)) {
+                takeCard(i);
+            }
+        };
+        listener->onTouchCancelled = [face](Touch*, Event*) {
+            face->setScale(1.0f);
+        };
+        Director::getInstance()->getEventDispatcher()
+            ->addEventListenerWithSceneGraphPriority(listener, face);
+    }
+
+    auto* back = UIKit::textButton("返回", Size(180.0f, 48.0f), [this]() {
+        if (_busy) {
+            return;
+        }
+        setMode(Mode::Options);
+        setHint("只能选一项　·　选完这一格就结束了", Color3B(120, 132, 150));
+    });
+    back->setPosition(Vec2(center.x, origin.y + 56.0f));
+    _takeLayer->addChild(back, 10);
+}
+
+void EventScene::takeCard(int index) {
+    if (_busy || _mode != Mode::Take) {
+        return;
+    }
+    if (index < 0 || index >= static_cast<int>(_cards.size())) {
+        return;
+    }
+
+    ht::RunState& run = RunContext::run();
+    if (run.deckSize() >= ht::RunState::kMaxDeckSize) {
+        setHint("牌组已满　·　带不走了", Color3B(150, 138, 116));
+        return;
+    }
+
+    const ht::CardDef* card = ht::findCard(_cards[index]);
+    const std::string name = card ? card->name : std::string("牌");
+    if (!run.addCard(_cards[index])) {
+        setHint("这张牌没能放进牌组", Color3B(190, 130, 120));
+        return;
+    }
+
+    finish(StringUtils::format("「%s」已收入牌组", name.c_str()),
+           Color3B(150, 220, 180));
 }
 
 Node* EventScene::makePanel(float cx,
@@ -299,7 +560,9 @@ Node* EventScene::makePanel(float cx,
 }
 
 void EventScene::choose(int optionIndex) {
-    if (_busy || _def == nullptr) {
+    // _mode 这一层判断是兜底：面板已经挂起了，但挂起逻辑只要有一处漏写，
+    // 点击就会在子界面底下把这一格用掉 —— 那种 bug 从画面上完全看不出来。
+    if (_busy || _mode != Mode::Options || _def == nullptr) {
         return;
     }
     if (optionIndex < 0 || optionIndex >= static_cast<int>(_def->options.size())) {
@@ -314,6 +577,16 @@ void EventScene::choose(int optionIndex) {
     // 才是真正难查的那种不一致。
     if (!ht::eventOptionUsable(run, opt, relicId)) {
         setHint(ht::eventOptionBlockedReason(run, opt, relicId), Color3B(150, 138, 116));
+        return;
+    }
+
+    // 这两项要玩家先挑一张牌，挑完才结算 —— 不能走下面那条「结算即结束」的路。
+    if (opt.action == ht::EventAction::PurgeCard) {
+        openPurge();
+        return;
+    }
+    if (opt.action == ht::EventAction::GainCard) {
+        openTake();
         return;
     }
 

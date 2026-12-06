@@ -6,19 +6,25 @@
 #include <string>
 #include <vector>
 
+namespace ht {
+class DeckList;
+}
+
 // 换乘节点：打完一张图的首领，站在下一张图的入口。
 //
 // 它做两件事，顺序固定：
 //   1) 回满血 —— 跨层不回满的话，第三张图开局必然是残血，
 //      那一段就变成了「看你前面省下多少」，而不是「换了一张图」。
-//   2) 二选一 —— 取一张牌（A/S 三选一），或者领一只邦布（二选一）。
+//   2) 二选一 —— 升级一张牌（和整备点的锻打同一套清单），
+//      或者领一只邦布（二选一）。
 //
-// 为什么是二选一而不是都给：它紧跟首领，是全图强度跳一阶的位置。
-// 两个都给的话，第三张图开场就会比第二张图结束时强出一个身位，
-// 后面所有敌人数值都要跟着重排。二选一让玩家自己决定补哪一半。
+// 为什么不再发牌：首领战现在固定给三张 S 三选一，紧挨着再发一张 A/S，
+// 一次换层就是两张牌，第三张图的强度曲线会被自己抬平。
+// 升级是「把已有的牌推高一档」，和「多一张牌」是两件事 ——
+// 打完首领拿新的，站台上磨旧的，节奏才对。
 //
 // 邦布池见底（八只全拿到）时，那一块会压暗并写明「已获得全部邦布」，
-// 玩家只能取牌或者直接离开 —— 而不是被塞一只重复的。
+// 玩家只能升级或者直接离开 —— 而不是被塞一只重复的。
 class PassageScene : public cocos2d::Scene {
 public:
     static cocos2d::Scene* createScene(int nodeIndex);
@@ -27,12 +33,14 @@ public:
 
 private:
     enum class Mode {
-        Choice,   // 取牌 / 领邦布 两个方向
+        Choice,   // 升级 / 领邦布 两个方向
         Relic,    // 两只邦布二选一
+        Forge,    // 牌组清单，选一张锻。单向：进来就没有返回
     };
 
     void buildChoice();
     void buildRelic();
+    void buildForge();
 
     // 一块 380×240 的选项面板，返回的 Node 以左下角为原点。
     cocos2d::Node* makePanel(float cx,
@@ -43,9 +51,17 @@ private:
                              const cocos2d::Color4F& accent,
                              const std::function<void()>& onClick);
 
-    void takeCard();
+    // 切换这一屏显示哪一层，并同时挂起 / 恢复触摸。
+    //
+    // 只 setVisible 会把点击漏给下层：引擎的触摸分发不看节点可见性
+    // （EventDispatcher 只过滤 paused / enabled），而邦布面板和
+    // 「领一只邦布」那块选项摆的是同一个位置 —— 点一下会同时触发
+    // 「打开面板」和「选中第一只」，表现就是点一下就白得一只邦布。
+    void setMode(Mode mode);
+
     void openRelic();
     void pickRelic(int index);
+    void openForge();
     void leave();
 
     void close(const std::string& message, const cocos2d::Color3B& color);
@@ -60,5 +76,6 @@ private:
 
     cocos2d::Node* _choiceLayer = nullptr;
     cocos2d::Node* _relicLayer = nullptr;
+    ht::DeckList* _forge = nullptr;
     cocos2d::Label* _hint = nullptr;
 };

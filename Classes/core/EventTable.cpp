@@ -45,6 +45,24 @@ const EventDef kEvents[] = {
         { { "取走这一件", EventAction::GainRelic },
           { "取走那一件", EventAction::GainRelic } }
     },
+
+    // —— 钱 / 忘 / 拿：三选一 ——
+    //
+    // 这一格的三个选项都不是「回血」，而是把「变强」拆成三条路：
+    //   现金（90）     —— 下一家店能立刻花掉，等于提前买牌；
+    //   删一张         —— 唯一能主动瘦牌组的地方，给「牌太多了」的人；
+    //   加一张（A/S 档）—— 和精英战同池，等于白打一场精英。
+    //
+    // 90 这个数是按「两场半普通战」定的（普通战 30~39，精英 60~72）：
+    // 它明显比打一场仗多，但不到能买满一家店 —— 拿了钱，那张 A 还是得等下一家。
+    {
+        "pawnshop", "回声当铺",
+        "柜台后面没有人，只有一台还在慢慢运转的旧机器。\n"
+        "它只认三种东西：钱、记忆，和你背不动的那些牌。",
+        { { "折成金币", EventAction::GainCoins, 0, 0, 90 },
+          { "忘掉一张", EventAction::PurgeCard },
+          { "带走一张", EventAction::GainCard } }
+    },
 };
 
 const int kEventCount = static_cast<int>(sizeof(kEvents) / sizeof(kEvents[0]));
@@ -111,6 +129,14 @@ bool eventOptionUsable(const RunState& run, const EventOption& opt,
         case EventAction::GainRelic:
             return !relicId.empty() && findRelic(relicId) != nullptr &&
                    !run.hasRelic(relicId);
+        case EventAction::GainCoins:
+            return run.alive() && opt.coins > 0;
+        case EventAction::PurgeCard:
+            // 判据和 RunState::removeCard 用的是同一个下限 ——
+            // 界面说能删、结算时却删不动，是最难查的那种不一致。
+            return run.alive() && run.deckSize() > RunState::kMinDeckSize;
+        case EventAction::GainCard:
+            return run.alive() && run.deckSize() < RunState::kMaxDeckSize;
     }
     return false;
 }
@@ -138,6 +164,14 @@ std::string eventOptionBlockedReason(const RunState& run, const EventOption& opt
                 return "这里已经没有能拿走的东西";
             }
             return "这只邦布你已经有了";
+        case EventAction::GainCoins:
+            return "这里没有钱可以拿";
+        case EventAction::PurgeCard:
+            return "牌组只剩 " + std::to_string(run.deckSize()) +
+                   " 张　·　再删就凑不起一副牌了";
+        case EventAction::GainCard:
+            return "牌组已满（" + std::to_string(RunState::kMaxDeckSize) +
+                   " 张）　·　带不走了";
     }
     return "现在不能选这一项";
 }
@@ -199,6 +233,25 @@ EventOutcome applyEventOption(RunState& run, const EventOption& opt,
             out.message = "拾得「" + relic->name + "」";
             break;
         }
+
+        case EventAction::GainCoins: {
+            if (!run.alive() || opt.coins <= 0) {
+                return out;
+            }
+            run.addCoins(opt.coins);
+            out.earned = opt.coins;
+            out.ok = true;
+            out.message = "获利 " + std::to_string(opt.coins) + " 金币";
+            break;
+        }
+
+        case EventAction::PurgeCard:
+        case EventAction::GainCard:
+            // 这两项不是「点一下就结算」：删哪张、拿哪张要玩家自己挑。
+            // 真正的结算在 EventScene 里（选完之后调 removeCard / addCard），
+            // 这里回 ok=false 表示「这一格还没结束」，调用方据此留在原地。
+            out.message = "先在清单里选一张";
+            break;
     }
 
     return out;

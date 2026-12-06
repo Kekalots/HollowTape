@@ -1149,17 +1149,13 @@ void BattleScene::finishBattle() {
             StringUtils::format("+%d 金币%s%s　·　HP %d / %d%s",
                                 coins, relicNote.c_str(), healNote.c_str(),
                                 remainHp, maxHp,
-                                isBoss ? "　·　走上去，换一层" : ""));
+                                isBoss ? "　·　首领战利品：三张 S" : ""));
         _resultSubLabel->setVisible(true);
 
         runAction(Sequence::create(
             DelayTime::create(1.1f),
-            CallFunc::create([isBoss]() {
-                // 前两张图的首领不弹三选一：紧跟在后面的换乘节点本来就是
-                // 「取一张牌或领一只邦布」。两处都发牌的话，过一层能拿两张 A/S，
-                // 三张图的强度曲线会被自己抬平。
-                Director::getInstance()->replaceScene(
-                    isBoss ? MapScene::createScene() : RewardScene::createScene());
+            CallFunc::create([]() {
+                Director::getInstance()->replaceScene(RewardScene::createScene());
             }),
             nullptr));
         return;

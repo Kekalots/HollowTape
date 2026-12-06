@@ -74,22 +74,25 @@ bool RewardScene::init() {
         + 7u;
     _options = ht::rollRewards(ht::rewardPoolFor(sourceKind), seed, 3, run.character());
 
-    // 换乘节点的「取一张牌」也按高阶处理：它用的就是精英那一档的池子，
-    // 标题写成普通的「拾取余烬」，玩家会以为自己拿到的是一张普通牌。
-    const bool elite = (sourceKind == ht::NodeKind::Elite ||
-                        sourceKind == ht::NodeKind::Passage);
+    // 首领固定三张 S；精英和换乘走 A/S 那一档，标题共用一个「高阶」。
+    // 首领单独起一个名字，是因为「打完首领拿到的牌」和「打完精英拿到的牌」
+    // 在玩家心里不是同一件事 —— 前者是这一层的收束，后者只是路上的一次加码。
+    const bool boss = (sourceKind == ht::NodeKind::Boss);
+    const bool elite = (sourceKind == ht::NodeKind::Elite || boss);
     _deckFull = run.deckSize() >= ht::RunState::kMaxDeckSize;
 
-    auto* title = UIKit::label(elite ? "战利品 · 高阶" : "拾取余烬",
-                               elite ? 48 : 44,
-                               elite ? Color3B(238, 196, 128) : Color3B(224, 232, 244));
+    auto* title = UIKit::label(boss ? "首领战利品 · 稀世"
+                                    : (elite ? "战利品 · 高阶" : "拾取余烬"),
+                               (boss || elite) ? 48 : 44,
+                               (boss || elite) ? Color3B(238, 196, 128)
+                                               : Color3B(224, 232, 244));
     title->setPosition(Vec2(center.x, top - 88.0f));
     addChild(title, 5);
 
     auto* sub = UIKit::label(
         StringUtils::format("%s　·　%s战报　·　HP %d / %d",
                             sourceName.c_str(),
-                            elite ? "精英" : "遭遇",
+                            boss ? "首领" : (elite ? "精英" : "遭遇"),
                             run.hp(), run.maxHp()),
         22, Color3B(112, 126, 146));
     sub->setPosition(Vec2(center.x, top - 136.0f));
@@ -148,7 +151,9 @@ bool RewardScene::init() {
     } else if (_deckFull) {
         setHint("牌组已满，只能放弃这次战利品", Color3B(190, 140, 120));
     } else {
-        setHint("点击一张卡加入牌组　·　一局只有这一次机会", Color3B(120, 132, 150));
+        setHint(boss ? "点击一张卡加入牌组　·　三张全是 S 档"
+                     : "点击一张卡加入牌组　·　一局只有这一次机会",
+                Color3B(120, 132, 150));
     }
 
     for (int i = 0; i < count; ++i) {

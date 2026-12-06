@@ -1,10 +1,10 @@
 #include "scenes/PassageScene.h"
 
 #include "scenes/MapScene.h"
-#include "scenes/RewardScene.h"
 #include "scenes/RunContext.h"
 #include "scenes/StartScene.h"
 #include "ui/CardView.h"
+#include "ui/DeckList.h"
 #include "ui/UIKit.h"
 
 #include "core/EventTable.h"
@@ -118,7 +118,6 @@ bool PassageScene::init() {
     addChild(_choiceLayer, 6);
 
     _relicLayer = Node::create();
-    _relicLayer->setVisible(false);
     addChild(_relicLayer, 6);
 
     buildChoice();
@@ -130,35 +129,80 @@ bool PassageScene::init() {
     leaveButton->setPosition(Vec2(center.x, origin.y + 92.0f));
     addChild(leaveButton, 10);
 
-    const bool deckFull = run.deckSize() >= ht::RunState::kMaxDeckSize;
-    if (_relics.empty() && deckFull) {
-        setHint("邦布已收齐，牌组也满了　·　只能离开", Color3B(150, 138, 116));
-    } else if (_relics.empty()) {
-        setHint("已获得全部邦布　·　取一张牌，或直接离开", Color3B(150, 138, 116));
+    // 两个方向都点不动时的说明要分开写：玩家需要知道是「这张图上没得选了」，
+    // 还是「我自己已经拿满了」。
+    const bool canForge = run.hasUpgradable();
+    const bool hasRelic = !_relics.empty();
+    if (!canForge && !hasRelic) {
+        setHint("邦布已收齐，牌也锻完了　·　只能离开", Color3B(150, 138, 116));
+    } else if (!canForge) {
+        setHint("所有牌都锻过了　·　领一只邦布，或直接离开", Color3B(150, 138, 116));
+    } else if (!hasRelic) {
+        setHint("已获得全部邦布　·　升级一张牌，或直接离开", Color3B(150, 138, 116));
     } else {
-        setHint("只能选一项　·　取一张牌，或领一只邦布", Color3B(120, 132, 150));
+        setHint("只能选一项　·　升级一张牌，或领一只邦布", Color3B(120, 132, 150));
     }
 
+    setMode(Mode::Choice);
     return true;
+}
+
+void PassageScene::setMode(Mode mode) {
+    _mode = mode;
+
+    _choiceLayer->setVisible(mode == Mode::Choice);
+    _relicLayer->setVisible(mode == Mode::Relic);
+    if (_forge != nullptr) {
+        _forge->setActive(mode == Mode::Forge);
+    }
+
+    // 可见性只管绘制。两层面板摆的是同一组坐标，不一起挂起监听的话，
+    // 点击会同时落到「打开邦布面板」和「选中第一只邦布」上。
+    //
+    // 必须显式 resume：recursive 的挂起会连子节点的监听一起停掉，
+    // 只靠「再 pause 一次」是解不开的（pause 只会更停，不会恢复）。
+    auto* dispatcher = Director::getInstance()->getEventDispatcher();
+    if (mode == Mode::Choice) {
+        dispatcher->resumeEventListenersForTarget(_choiceLayer, true);
+        dispatcher->pauseEventListenersForTarget(_relicLayer, true);
+    } else {
+        dispatcher->pauseEventListenersForTarget(_choiceLayer, true);
+        dispatcher->resumeEventListenersForTarget(_relicLayer, true);
+    }
 }
 
 void PassageScene::buildChoice() {
     ht::RunState& run = RunContext::run();
-    const bool deckFull = run.deckSize() >= ht::RunState::kMaxDeckSize;
 
     const Vec2 origin = Director::getInstance()->getVisibleOrigin();
     const Size visible = Director::getInstance()->getVisibleSize();
     const float cx0 = origin.x + visible.width * 0.5f;
 
-    Node* cardPanel = makePanel(
+    int upgradable = 0;
+    const std::vector<std::string>& deck = run.deck();
+    for (int i = 0; i < static_cast<int>(deck.size()); ++i) {
+        if (run.canUpgrade(i)) {
+            ++upgradable;
+        }
+    }
+    const bool canForge = run.hasUpgradable();
+
+    Node* forgePanel = makePanel(
         cx0 - kPanelStep * 0.5f,
-        "取一张牌",
-        deckFull ? StringUtils::format("牌组已满（%d 张）", run.deckSize())
-                 : std::string("稀有一档　·　三选一"),
-        deckFull ? "先删掉一张再来" : "带一张新牌上路",
-        !deckFull, kTeal,
-        [this]() { takeCard(); });
-    _choiceLayer->addChild(cardPanel, 0);
+        "升级一张牌",
+        canForge ? std::string("把牌组里的一张换成升级形态")
+                 : std::string("所有牌都已是升级形态"),
+        canForge ? StringUtils::format("可锻 %d 张", upgradable)
+                 : std::string("这里没有可锻的牌"),
+        canForge, kTeal,
+        [this, canForge]() {
+            if (!canForge) {
+                setHint("所有牌都锻过了　·　去领一只邦布吧", Color3B(150, 138, 116));
+                return;
+            }
+            openForge();
+        });
+    _choiceLayer->addChild(forgePanel, 0);
 
     const bool hasRelic = !_relics.empty();
     Node* relicPanel = makePanel(
@@ -168,7 +212,13 @@ void PassageScene::buildChoice() {
                  : std::string("八只都已经在你身上"),
         hasRelic ? std::string("带走一只上路") : std::string("这里没有可拿的了"),
         hasRelic, kGold,
-        [this]() { openRelic(); });
+        [this, hasRelic]() {
+            if (!hasRelic) {
+                setHint("已获得全部邦布　·　这里没有可拿的了", Color3B(150, 138, 116));
+                return;
+            }
+            openRelic();
+        });
     _choiceLayer->addChild(relicPanel, 0);
 }
 
@@ -181,11 +231,13 @@ void PassageScene::buildRelic() {
     const Vec2 origin = Director::getInstance()->getVisibleOrigin();
     const Size visible = Director::getInstance()->getVisibleSize();
     const float cx0 = origin.x + visible.width * 0.5f;
-    const float y = origin.y + visible.height * 0.72f;
 
+    // 548 是标题（628）与副标题（584）下面那一条空带。
+    // 原来按 visible.height * 0.72 算，落到 734 —— 在 720 高的设计分辨率外面，
+    // 这句提示从来没显示过。
     auto* tip = UIKit::label("两件里只能带走一件　·　拿到之后直接上路", 20,
                              Color3B(150, 164, 182));
-    tip->setPosition(Vec2(cx0, y + 216.0f));
+    tip->setPosition(Vec2(cx0, 548.0f));
     _relicLayer->addChild(tip, 1);
 
     for (int i = 0; i < count; ++i) {
@@ -207,10 +259,8 @@ void PassageScene::buildRelic() {
         if (_busy) {
             return;
         }
-        _mode = Mode::Choice;
-        _relicLayer->setVisible(false);
-        _choiceLayer->setVisible(true);
-        setHint("只能选一项　·　取一张牌，或领一只邦布", Color3B(120, 132, 150));
+        setMode(Mode::Choice);
+        setHint("只能选一项　·　升级一张牌，或领一只邦布", Color3B(120, 132, 150));
     });
     // 面板下沿是 228，提示行在 168，所以这颗按钮只能落在 196 这一带。
     // 别挪到 92：那里是场景根上的「离开」，两者会叠成一颗。
@@ -218,27 +268,27 @@ void PassageScene::buildRelic() {
     _relicLayer->addChild(back, 10);
 }
 
-void PassageScene::takeCard() {
-    if (_busy) {
+void PassageScene::buildForge() {
+    if (_forge != nullptr || !RunContext::hasRun()) {
         return;
     }
+
     ht::RunState& run = RunContext::run();
-    if (run.deckSize() >= ht::RunState::kMaxDeckSize) {
-        setHint(StringUtils::format("牌组已满（%d 张），先删一张再来",
-                                    ht::RunState::kMaxDeckSize),
-                Color3B(168, 140, 130));
+    _forge = ht::DeckList::create(
+        ht::DeckList::Action::Upgrade, run, "锻打",
+        StringUtils::format("牌组 %d 张　·　HP %d / %d", run.deckSize(),
+                            run.hp(), run.maxHp()));
+    if (_forge == nullptr) {
         return;
     }
 
-    _busy = true;
-
-    // 先结算节点再进奖励界面：奖励界面读的是 lastNode() 的档次，
-    // 它必须已经是这一格，否则池子会按「上一场战斗」发。
-    // 顺序和 BattleScene 打完仗的处理一模一样。
-    run.completeNode();
-    RunContext::saveRun();
-
-    Director::getInstance()->replaceScene(RewardScene::createScene());
+    // 没有「返回」：点进锻打就是一次承诺。
+    // 能退回去的话，玩家可以先进来看一眼可锻什么，再回去领邦布 ——
+    // 于是「升级还是邦布」这个二选一就没有成本了。这一条和整备点同源。
+    _forge->setOnDone([this](const std::string& message) {
+        close(message, CardView::upgradedColor());
+    });
+    addChild(_forge, 6);
 }
 
 void PassageScene::openRelic() {
@@ -249,10 +299,28 @@ void PassageScene::openRelic() {
         setHint("已获得全部邦布　·　这里没有可拿的了", Color3B(150, 138, 116));
         return;
     }
-    _mode = Mode::Relic;
-    _choiceLayer->setVisible(false);
-    _relicLayer->setVisible(true);
+    setMode(Mode::Relic);
     setHint("两件里只能带走一件", Color3B(150, 138, 116));
+}
+
+void PassageScene::openForge() {
+    if (_busy || !RunContext::hasRun()) {
+        return;
+    }
+    if (!RunContext::run().hasUpgradable()) {
+        setHint("所有牌都锻过了　·　去领一只邦布吧", Color3B(150, 138, 116));
+        return;
+    }
+
+    if (_forge == nullptr) {
+        buildForge();
+    }
+    if (_forge == nullptr) {
+        return;
+    }
+
+    setMode(Mode::Forge);
+    setHint("点一张牌看变化，再点一次锻成", Color3B(120, 132, 150));
 }
 
 void PassageScene::pickRelic(int index) {

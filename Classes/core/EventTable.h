@@ -25,6 +25,9 @@ enum class EventAction {
     Heal,       // 直接回血
     PayHeal,    // 先付金币，再回更多血
     GainRelic,  // 拿走一件遗物（具体是哪件由 rollEventRelics 决定）
+    GainCoins,  // 直接给一笔金币（金额写在 EventOption::coins）
+    PurgeCard,  // 从牌组里删掉一张 —— 删哪张由界面上的清单决定，这里只判「能不能删」
+    GainCard,   // 三选一加一张牌 —— 拿哪张由界面决定，池子同精英战
 };
 
 struct EventOption {
@@ -32,6 +35,9 @@ struct EventOption {
     EventAction action = EventAction::Heal;
     int heal = 0;        // Heal / PayHeal 的回血量
     int cost = 0;        // PayHeal 的价格
+    // 必须放在末尾：上面的字段是全表聚合初始化的位置，
+    // 往中间插一个会静默改掉后面每一条的语义。
+    int coins = 0;       // GainCoins 的金额
 };
 
 struct EventDef {
@@ -77,10 +83,15 @@ std::string eventOptionBlockedReason(const RunState& run, const EventOption& opt
 
 // 结算一个选项的结果。ok=false 表示什么都没发生（钱不够 / 遗物已有等），
 // 调用方不该在 ok=false 之后结束这一格。
+//
+// PurgeCard / GainCard 也不在这里结算：它们要先把牌组摊开让玩家挑一张，
+// 挑完由界面调 RunState::removeCard / addCard。所以这两项会回 ok=false ——
+// 那是「这一格还没结束」，不是「出错了」。
 struct EventOutcome {
     bool ok = false;
     int healed = 0;
     int paid = 0;
+    int earned = 0;        // GainCoins 到手的金币
     std::string relicId;
     std::string message;   // 给界面的一句话
 };

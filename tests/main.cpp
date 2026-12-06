@@ -552,8 +552,8 @@ void verifyEconomy() {
         eliteMin = std::min(eliteMin, e);
         eliteMax = std::max(eliteMax, e);
     }
-    check(battleMin >= 18 && battleMax <= 25, "普通战金币超出 18~25");
-    check(eliteMin >= 40 && eliteMax <= 50, "精英战金币超出 40~50");
+    check(battleMin >= 30 && battleMax <= 39, "普通战金币超出 30~39");
+    check(eliteMin >= 60 && eliteMax <= 72, "精英战金币超出 60~72");
     check(eliteMin > battleMax, "精英战的金币应该稳定高于普通战");
     check(ht::coinReward(ht::NodeKind::Rest, 1u) == 0, "整备点不该掉钱");
     check(ht::coinReward(ht::NodeKind::Shop, 1u) == 0, "商店不该掉钱");
@@ -1203,20 +1203,23 @@ void verifyFloorProgression() {
     }
 }
 
-// 换乘节点：回满血、取牌池、以及「八只邦布收齐之后怎么办」。
+// 换乘节点：回满血、不发牌、以及「八只邦布收齐之后怎么办」。
 //
 // 场景层的按钮点不动这件事测不了（那要跑引擎），但它背后的每一条判据都在 core 里：
 // 池子怎么建、见底之后抽不抽得出东西、选项压暗时该说什么话。
 void verifyPassage() {
     const int before = gFailures;
 
-    // 1. 取牌池 = 精英档。它紧跟首领，是全图强度跳一阶的地方，
-    //    发 B 牌等于让跨层的强度差自己消失。
-    const ht::RewardPool passage = ht::rewardPoolFor(ht::NodeKind::Passage);
-    const ht::RewardPool elite = ht::rewardPoolFor(ht::NodeKind::Elite);
-    check(passage.common == 0 && passage.uncommon == 0, "换乘不该发 C / B 档");
-    check(passage.rare == elite.rare && passage.legendary == elite.legendary,
-          "换乘的取牌池应该和精英战同一档");
+    // 1. 换乘不发牌。
+    //
+    //    上一版这里是「取一张牌」，池子和精英战同档。现在换乘只给两件东西：
+    //    升级一张牌、领一只邦布 —— 发牌的位置挪到了首领战（三张 S 三选一）。
+    //    这两处一起给的话，一次换层等于拿两张牌，第三张图的强度曲线会被自己抬平。
+    check(ht::rewardPoolFor(ht::NodeKind::Passage).empty(),
+          "换乘不该再发牌：发牌的位置在首领战");
+    check(ht::rollRewards(ht::rewardPoolFor(ht::NodeKind::Passage), 3u, 3,
+                          ht::CharacterId::Liu).empty(),
+          "换乘的奖励池抽不出任何牌");
 
     // 2. 邦布池一共八只，且不含音擎（音擎是角色自带的，不是战利品）。
     const std::vector<std::string> all = ht::availableBangboos({});
@@ -1267,7 +1270,7 @@ void verifyPassage() {
     }
 
     if (gFailures == before) {
-        std::printf("  [PASS] 换乘：取牌池同精英档、邦布八只封顶、收齐后三处都不再发\n\n");
+        std::printf("  [PASS] 换乘：不再发牌、邦布八只封顶、收齐后三处都不再发\n\n");
     }
 }
 
@@ -3070,6 +3073,67 @@ void verifyEvents() {
         check(!ht::applyEventOption(run, grab, "lastCall").ok, "别人的音擎要失败");
     }
 
+    // 5.5 回声当铺：三个选项各管一条路（钱 / 忘牌 / 加牌）。
+    //
+    //     删牌和加牌不在这里结算 —— 它们要先把牌组 / 三张候选摊开让玩家挑一张，
+    //     挑完由界面调 RunState::removeCard / addCard。所以这里验的是
+    //     「什么时候能点、什么时候点不动」，以及「点下去不能把这一格结束掉」。
+    {
+        const ht::EventDef* shop = ht::findEvent("pawnshop");
+        check(shop != nullptr && shop->options.size() == 3, "回声当铺要有三个选项");
+        if (shop != nullptr && shop->options.size() == 3) {
+            const ht::EventOption& coins = shop->options[0];
+            const ht::EventOption& purge = shop->options[1];
+            const ht::EventOption& take = shop->options[2];
+
+            check(coins.action == ht::EventAction::GainCoins, "第一项是拿钱");
+            check(coins.coins > 0, "拿钱那一项要真的给出金额");
+            check(purge.action == ht::EventAction::PurgeCard, "第二项是忘掉一张");
+            check(take.action == ht::EventAction::GainCard, "第三项是三选一加一张");
+
+            ht::RunState run = ht::RunState::newRun(31u, ht::CharacterId::Ye);
+            check(ht::eventOptionUsable(run, coins, ""), "有钱可拿时这一项应该能点");
+            const ht::EventOutcome out = ht::applyEventOption(run, coins, "");
+            check(out.ok && out.earned == coins.coins, "拿钱要真的进账");
+            check(run.coins() == coins.coins, "金币数要对得上");
+
+            // 开局正好 8 张 = 删牌下限，所以第一场战斗之前「忘掉一张」是点不动的。
+            check(!ht::eventOptionUsable(run, purge, ""), "开局 8 张，删牌必须压暗");
+            check(run.addCard("quick_slash"), "先补一张，牌组才有得删");
+            check(ht::eventOptionUsable(run, purge, ""), "牌组够厚时可以删");
+            check(!ht::applyEventOption(run, purge, "").ok,
+                  "删牌不该在这里结算：没挑牌之前这一格不能结束");
+            check(ht::eventOptionUsable(run, take, ""), "牌组没满时可以加");
+            check(!ht::applyEventOption(run, take, "").ok,
+                  "加牌也不该在这里结算");
+
+            // 牌组压到下限：删牌那一项必须压暗，理由要说明白是「到底了」。
+            ht::RunState thin = ht::RunState::newRun(31u, ht::CharacterId::Ye);
+            int guardThin = 0;
+            while (thin.deckSize() > ht::RunState::kMinDeckSize && guardThin < 40) {
+                check(thin.removeCard(thin.deckSize() - 1), "牌组应该能删到下限");
+                ++guardThin;
+            }
+            check(thin.deckSize() == ht::RunState::kMinDeckSize, "牌组应该删到下限");
+            check(!ht::eventOptionUsable(thin, purge, ""), "到下限之后删牌必须压暗");
+            check(ht::eventOptionBlockedReason(thin, purge, "").find("凑不起") != std::string::npos,
+                  "压暗的理由要说明白是「凑不起一副牌」");
+            check(!thin.removeCard(0), "到下限之后 RunState 也不许再删");
+
+            // 牌组塞满：加牌那一项压暗。
+            ht::RunState stuffed = ht::RunState::newRun(31u, ht::CharacterId::Ye);
+            int guardFull = 0;
+            while (stuffed.deckSize() < ht::RunState::kMaxDeckSize && guardFull < 40) {
+                check(stuffed.addCard("quick_slash"), "牌组应该能塞到上限");
+                ++guardFull;
+            }
+            check(stuffed.deckSize() == ht::RunState::kMaxDeckSize, "牌组应该塞到上限");
+            check(!ht::eventOptionUsable(stuffed, take, ""), "牌组满了之后加牌必须压暗");
+            check(ht::eventOptionBlockedReason(stuffed, take, "").find("已满") != std::string::npos,
+                  "压暗的理由要写「牌组已满」");
+        }
+    }
+
     // 6. 两个事件节点都必须真的走得到（不只画得出来）。
     {
         std::vector<char> seen(nodes.size(), 0);
@@ -3094,7 +3158,7 @@ void verifyEvents() {
 
     std::printf("  事件节点 %d 个\n", eventNodes);
     std::printf("%s\n\n", gFailures == before
-                              ? "  [PASS] 事件接线、回血数值、遗物候选同档且不重复"
+                              ? "  [PASS] 事件接线、回血数值、遗物候选同档、当铺三选一（钱 / 忘牌 / 加牌）"
                               : "  [FAIL] 事件逻辑有问题");
 }
 
