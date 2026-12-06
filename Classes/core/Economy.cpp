@@ -34,6 +34,7 @@ int coinReward(NodeKind kind, std::uint32_t seed) {
             return 80;
         case NodeKind::Rest:
         case NodeKind::Shop:
+        case NodeKind::Passage:  // 换乘给的是牌和邦布，不给钱
         case NodeKind::Event:   // 事件给的是血和遗物，不给钱 —— 这是它和战斗的分别
             break;
     }

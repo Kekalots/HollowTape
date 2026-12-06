@@ -74,7 +74,10 @@ bool RewardScene::init() {
         + 7u;
     _options = ht::rollRewards(ht::rewardPoolFor(sourceKind), seed, 3, run.character());
 
-    const bool elite = (sourceKind == ht::NodeKind::Elite);
+    // 换乘节点的「取一张牌」也按高阶处理：它用的就是精英那一档的池子，
+    // 标题写成普通的「拾取余烬」，玩家会以为自己拿到的是一张普通牌。
+    const bool elite = (sourceKind == ht::NodeKind::Elite ||
+                        sourceKind == ht::NodeKind::Passage);
     _deckFull = run.deckSize() >= ht::RunState::kMaxDeckSize;
 
     auto* title = UIKit::label(elite ? "战利品 · 高阶" : "拾取余烬",

@@ -1118,6 +1118,7 @@ void BattleScene::finishBattle() {
         // 而只要还在路上，钱就得当场到账 —— 玩家看到数字跳了，才知道
         // 「这一仗没白打」，否则战斗和变强之间是断开的。
         const ht::MapNode& node = ht::mapNodes()[_nodeIndex];
+        const bool isBoss = (node.kind == ht::NodeKind::Boss);
         const std::uint32_t coinSeed = run.seed()
             + static_cast<std::uint32_t>(_nodeIndex + 1) * 104729u + 13u;
         const int coins = ht::coinReward(node.kind, coinSeed);
@@ -1140,20 +1141,25 @@ void BattleScene::finishBattle() {
         // 赢了不要直接回地图 —— 中间那一格是奖励界面。
         // 停 1.1 秒先把「潜航生还」亮出来，让玩家确认战斗真的结束了，
         // 再切到三选一；否则敌人刚倒下画面就跳走，会让人怀疑自己赢了没有。
-        _resultLabel->setString("潜航生还");
+        _resultLabel->setString(isBoss ? "这一层走到了尽头" : "潜航生还");
         _resultLabel->setColor(Color3B(150, 232, 190));
         _resultLabel->setVisible(true);
 
         _resultSubLabel->setString(
-            StringUtils::format("+%d 金币%s%s　·　HP %d / %d",
+            StringUtils::format("+%d 金币%s%s　·　HP %d / %d%s",
                                 coins, relicNote.c_str(), healNote.c_str(),
-                                remainHp, maxHp));
+                                remainHp, maxHp,
+                                isBoss ? "　·　走上去，换一层" : ""));
         _resultSubLabel->setVisible(true);
 
         runAction(Sequence::create(
             DelayTime::create(1.1f),
-            CallFunc::create([]() {
-                Director::getInstance()->replaceScene(RewardScene::createScene());
+            CallFunc::create([isBoss]() {
+                // 前两张图的首领不弹三选一：紧跟在后面的换乘节点本来就是
+                // 「取一张牌或领一只邦布」。两处都发牌的话，过一层能拿两张 A/S，
+                // 三张图的强度曲线会被自己抬平。
+                Director::getInstance()->replaceScene(
+                    isBoss ? MapScene::createScene() : RewardScene::createScene());
             }),
             nullptr));
         return;

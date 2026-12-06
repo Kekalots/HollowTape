@@ -79,16 +79,9 @@ std::vector<std::string> rollEventRelics(std::uint32_t seed,
     }
 
     // 可用池：八只邦布去掉已经拿到的。音擎是角色自带的，不在这里出现。
-    std::vector<std::string> pool;
-    for (const RelicDef& relic : relicTable()) {
-        if (isEngine(relic)) {
-            continue;
-        }
-        if (std::find(owned.begin(), owned.end(), relic.id) != owned.end()) {
-            continue;
-        }
-        pool.push_back(relic.id);
-    }
+    // 建池逻辑和普通掉落、换乘节点共用一份（availableBangboos）——
+    // 三处各写一遍，迟早有一处忘了踢掉音擎。
+    std::vector<std::string> pool = availableBangboos(owned);
     if (pool.empty()) {
         return out;
     }
@@ -136,6 +129,12 @@ std::string eventOptionBlockedReason(const RunState& run, const EventOption& opt
             return "现在不能选这一项";
         case EventAction::GainRelic:
             if (relicId.empty() || findRelic(relicId) == nullptr) {
+                // 池子见底有两种原因，给的话不一样：
+                // 八只全拿到了，还是这一格只抽得出这么几只。
+                // 前者玩家能理解（我已经收齐了），后者会让他以为出了 bug。
+                if (availableBangboos(run.relics()).empty()) {
+                    return "已获得全部邦布　·　这里没有可拿的了";
+                }
                 return "这里已经没有能拿走的东西";
             }
             return "这只邦布你已经有了";

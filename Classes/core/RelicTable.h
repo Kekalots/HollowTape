@@ -92,10 +92,20 @@ struct RelicMods {
 
 RelicMods buildRelicMods(const std::vector<std::string>& owned);
 
+// 还没拿到的邦布 id，顺序按表里的原始顺序（不洗牌）。
+//
+// 三处在用它：普通掉落建池、事件的两选一、换乘节点的两选一。
+// 三处各写一遍「跳过音擎、跳过已拥有」，迟早有一处忘了跳过音擎，
+// 于是玩家在某条路上白捡到一件角色固有遗物。
+//
+// 返回空 = 八只全拿满了。这时候界面要压暗选项并说「已获得全部邦布」，
+// 而不是发一只重复的 —— 后者等于这一格什么都没有。
+std::vector<std::string> availableBangboos(const std::vector<std::string>& owned);
+
 // 这一场战斗掉什么邦布。返回空串表示不掉。
 //
 // 规则：普通战 30%，精英战 60%，首领 100%（打完就通关，实际上用不到）。
-// 整备点和商店不给，事件自己发。
+// 整备点、商店和换乘节点不给，事件和换乘节点自己发。
 // 只掉「还没有的」，也只掉邦布 —— 音擎是角色自带的，永远不进这个池子。
 std::string rollRelicDrop(NodeKind kind, std::uint32_t seed,
                           const std::vector<std::string>& owned);

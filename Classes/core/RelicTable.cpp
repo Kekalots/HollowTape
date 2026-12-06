@@ -2,6 +2,8 @@
 
 #include "core/Rng.h"
 
+#include <algorithm>
+
 namespace ht {
 
 namespace {
@@ -142,6 +144,20 @@ RelicMods buildRelicMods(const std::vector<std::string>& owned) {
     return mods;
 }
 
+std::vector<std::string> availableBangboos(const std::vector<std::string>& owned) {
+    std::vector<std::string> out;
+    for (const RelicDef& relic : relicTable()) {
+        if (isEngine(relic)) {
+            continue;
+        }
+        if (std::find(owned.begin(), owned.end(), relic.id) != owned.end()) {
+            continue;
+        }
+        out.push_back(relic.id);
+    }
+    return out;
+}
+
 std::string rollRelicDrop(NodeKind kind, std::uint32_t seed,
                           const std::vector<std::string>& owned) {
     int chancePercent = 0;
@@ -151,6 +167,7 @@ std::string rollRelicDrop(NodeKind kind, std::uint32_t seed,
         case NodeKind::Boss:   chancePercent = 100; break;
         case NodeKind::Rest:
         case NodeKind::Shop:
+        case NodeKind::Passage:                // 换乘节点自己发，不走这条掉落
         case NodeKind::Event:                  // 事件自己发，不走这条掉落
             return std::string();
     }
@@ -169,27 +186,12 @@ std::string rollRelicDrop(NodeKind kind, std::uint32_t seed,
     //
     // 音擎在这里被整个排除：它是角色固有一件，不是战利品。
     // 这条判断放在建池阶段，池子空了就是真的没得掉，语义最直。
-    std::vector<const RelicDef*> pool;
-    for (const RelicDef& relic : relicTable()) {
-        if (isEngine(relic)) {
-            continue;
-        }
-        bool ownedAlready = false;
-        for (const std::string& have : owned) {
-            if (have == relic.id) {
-                ownedAlready = true;
-                break;
-            }
-        }
-        if (!ownedAlready) {
-            pool.push_back(&relic);
-        }
-    }
+    std::vector<std::string> pool = availableBangboos(owned);
     if (pool.empty()) {
         return std::string();
     }
 
-    return pool[rng.range(0, static_cast<int>(pool.size()) - 1)]->id;
+    return pool[rng.range(0, static_cast<int>(pool.size()) - 1)];
 }
 
 int relicPrice(Rarity tier) {

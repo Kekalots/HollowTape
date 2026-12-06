@@ -45,6 +45,17 @@ RewardPool rewardPoolFor(NodeKind kind) {
             pool.rare = 70;
             pool.legendary = 30;
             break;
+        case NodeKind::Passage:
+            // 换乘节点「取一张牌」用的是和精英战完全一样的池子。
+            //
+            // 理由不是「顺便复用」，而是位置等价：它紧跟在首领后面，
+            // 是全图强度跳一阶的地方。这里发一张 B 牌，等于让跨层的
+            // 强度差自己消失；发一张 S，才配得上「换了张地图」。
+            pool.common = 0;
+            pool.uncommon = 0;
+            pool.rare = 70;
+            pool.legendary = 30;
+            break;
         case NodeKind::Boss:
             // 首领：必出 S。三选一的三个位置全是这一档 ——
             // 打完最终战拿到的应该是「这一局最后想拿的那张」。

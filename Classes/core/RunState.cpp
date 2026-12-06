@@ -27,6 +27,7 @@ const int kStartMaxHp = 80;
 //   HT4|hp|maxHp|seed|coins|deck|relics|at|path                     分叉图
 //   HT5|hp|maxHp|seed|coins|deck|relics|at|path                     加了关底合流商店
 //   HT6|hp|maxHp|seed|coins|char|deck|relics|at|path                加了角色
+//   HT7|hp|maxHp|seed|coins|char|deck|relics|at|path                三张图（字段同 HT6）
 // 用文本而不是 JSON，是因为它要能在记事本里一眼看懂 —— 调存档的时候会救命。
 //
 // 第四版不是「往末尾追加」那么简单：地图从一条线变成了一张图，原来那个
@@ -46,12 +47,23 @@ const int kStartMaxHp = 80;
 // 它是「这局玩的是谁」，决定奖励池和商店从哪套牌里发。
 // 旧档没有这一段，读回来时按牌组的流派反推 —— 通用牌组推出来是 None，
 // 正好走旧路径；叶瞬光的牌组推出来是 Ye，不需要玩家重开。
+// 第七版的字段和第六版一模一样，升版的原因仍然不在字段，而在下标：
+// 地图从一张 11 行 25 个节点变成三张各 9 行、共 49 个节点，节点编号全变了。
+//
+// 为什么一定要升版：一个停在「第 3 行那家店」的 HT6 档，按新表读回来
+// 会站在一个完全无关的节点上，接着走路就会走进不存在的分支。
+// 这类错误不会崩，只会让玩家莫名其妙地少打一段或者多打一段 —— 最难查的那种。
+//
+// 旧档仍然能读：牌组、金币、遗物、血量、角色全部保留，进度归零。
+// 理由和 HT4 → HT5 那次一样：进度的语义绑在地图上，地图换了它就无家可归；
+// 而牌和遗物本来就是玩家攒的，不该因为改版被打回原形。
 const char* kSaveTag = "HT1";
 const char* kSaveTagV2 = "HT2";
 const char* kSaveTagV3 = "HT3";
 const char* kSaveTagV4 = "HT4";
 const char* kSaveTagV5 = "HT5";
 const char* kSaveTagV6 = "HT6";
+const char* kSaveTagV7 = "HT7";
 
 std::vector<std::string> split(const std::string& text, char sep) {
     std::vector<std::string> out;
@@ -246,7 +258,15 @@ std::vector<int> RunState::nextOptions() const {
 int RunState::currentFloor() const {
     const std::vector<int> options = nextOptions();
     const int anchor = options.empty() ? lastNode() : options.front();
-    return anchor < 0 ? 0 : mapFloorForRow(mapNodes()[anchor].row);
+
+    // 两种兜底都不能省：界面上直接拿这个数去索引楼层数组，
+    // 一个 -1 就是越界读，而它只会在「地图改坏了」的时候出现 ——
+    // 那时候最该做的不是崩，是让界面还能画出来，好让人看见问题。
+    if (anchor < 0 || anchor >= static_cast<int>(mapNodes().size())) {
+        return 0;
+    }
+    const int floor = mapFloorForRow(mapNodes()[anchor].row);
+    return floor < 0 ? 0 : floor;
 }
 
 bool RunState::enterNode(int index) {
@@ -376,7 +396,7 @@ bool RunState::hasUpgradable() const {
 }
 
 std::string RunState::serialize() const {
-    std::string out = kSaveTagV6;
+    std::string out = kSaveTagV7;
     out += "|" + std::to_string(_hp);
     out += "|" + std::to_string(_maxHp);
     out += "|" + std::to_string(_seed);
@@ -418,24 +438,33 @@ bool RunState::deserialize(const std::string& text, RunState* out) {
 
     const std::vector<std::string> parts = split(text, '|');
 
-    // 六个版本一起认。缺的段各自有默认值，玩家升级前的那一局不会作废。
+    // 七个版本一起认。缺的段各自有默认值，玩家升级前的那一局不会作废。
     const bool isV1 = (parts.size() == 6 && parts[0] == kSaveTag);
     const bool isV2 = (parts.size() == 7 && parts[0] == kSaveTagV2);
     const bool isV3 = (parts.size() == 8 && parts[0] == kSaveTagV3);
     const bool isV4 = (parts.size() == 9 && parts[0] == kSaveTagV4);
     const bool isV5 = (parts.size() == 9 && parts[0] == kSaveTagV5);
     const bool isV6 = (parts.size() == 10 && parts[0] == kSaveTagV6);
-    if (!isV1 && !isV2 && !isV3 && !isV4 && !isV5 && !isV6) {
+    const bool isV7 = (parts.size() == 10 && parts[0] == kSaveTagV7);
+    if (!isV1 && !isV2 && !isV3 && !isV4 && !isV5 && !isV6 && !isV7) {
         return false;
     }
 
     // HT4 和 HT5 的字段一模一样，只有地图不同。所以分成两个开关：
     //   isPath  决定字段怎么摆（这几种都是 hp|maxHp|seed|coins|...）
-    //   isV5    决定进度敢不敢用 —— HT4 的节点下标在新图里已经指向别的节点。
+    //   canKeepProgress 决定进度敢不敢用 —— 地图换过一次，旧下标就死了。
     //
     // HT6 在 coins 后面多插了一个 char，所以 deck/relics/at/path 的下标整体后移一位。
+    // HT7 的字段和布局与 HT6 完全一致，只是地图换了三张，所以它 share 同一套下标。
     // 用 iChar 这一个变量把差异收住，下面读牌组和路径的代码还是同一套。
-    const bool isPath = isV4 || isV5 || isV6;
+    const bool hasChar = isV6 || isV7;
+    const bool isPath = isV4 || isV5 || hasChar;
+
+    // 只有 HT5/HT6 之后才敢读进度。HT4 是同一张图少了关底商店的版本，
+    // 它的下标在新图里整体错位一格，读回来会变成「刚逛完店又要打首领」。
+    // HT6 正好反过来：它是 11 行那张图的最后一版，而 HT7 换成了三张 9 行的图，
+    // 旧下标在新表里指向别的节点 —— 所以 HT6 的进度也必须丢掉。
+    const bool canKeepProgress = isV5 || isV7;
 
     // 前三版的段位是 hp|maxHp|cleared|seed|coins|deck|relics，
     // 第四版把 cleared 换成了 seed 前面的位置让开，改成 hp|maxHp|seed|coins|...。
@@ -444,11 +473,11 @@ bool RunState::deserialize(const std::string& text, RunState* out) {
     const std::size_t iMaxHp = 2;
     const std::size_t iSeed = isPath ? 3u : 4u;
     const std::size_t iCoins = isPath ? 4u : 5u;
-    const std::size_t iChar = 5u;   // 只有 HT6 有这一段
-    const std::size_t iDeck = isV6 ? 6u : (isPath ? 5u : (isV1 ? 5u : 6u));
-    const std::size_t iRelics = isV6 ? 7u : (isPath ? 6u : 7u);
-    const std::size_t iAt = isV6 ? 8u : 7u;
-    const std::size_t iPath = isV6 ? 9u : 8u;
+    const std::size_t iChar = 5u;   // 只有 HT6/HT7 有这一段
+    const std::size_t iDeck = hasChar ? 6u : (isPath ? 5u : (isV1 ? 5u : 6u));
+    const std::size_t iRelics = hasChar ? 7u : (isPath ? 6u : 7u);
+    const std::size_t iAt = hasChar ? 8u : 7u;
+    const std::size_t iPath = hasChar ? 9u : 8u;
 
     RunState run;
     int legacyCleared = 0;
@@ -490,7 +519,7 @@ bool RunState::deserialize(const std::string& text, RunState* out) {
     }
 
     // 角色段。0 = 旧通用牌组，1 = 叶瞬光，2 = 琉音，3 = 挽昼。
-    if (isV6) {
+    if (hasChar) {
         int ch = 0;
         if (!parseInt(parts[iChar], &ch) ||
             ch < static_cast<int>(CharacterId::None) ||
@@ -513,7 +542,7 @@ bool RunState::deserialize(const std::string& text, RunState* out) {
     // 旧档没有角色段：按牌组的流派反推。
     // 通用牌组推出来是 None，正好走旧路径；叶瞬光的牌组推出来是 Ye，
     // 玩家不用为了「奖励池认得我是谁」而重开一局。
-    if (!isV6) {
+    if (!hasChar) {
         run._char = characterOfFocus(focusOfDeck(run._deck));
     }
 
@@ -534,7 +563,7 @@ bool RunState::deserialize(const std::string& text, RunState* out) {
 
     // 只有 HT5 之后才敢读进度。HT4 是同一张图少了关底商店的版本，
     // 它的下标在新图里整体错位一格，读回来会变成「刚逛完店又要打首领」。
-    if (isV5 || isV6) {
+    if (canKeepProgress) {
         int atCode = 0;
         if (!parseInt(parts[iAt], &atCode)) {
             return false;

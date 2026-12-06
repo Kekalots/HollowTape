@@ -1,6 +1,7 @@
 #include "scenes/MapScene.h"
 #include "scenes/BattleScene.h"
 #include "scenes/EventScene.h"
+#include "scenes/PassageScene.h"
 #include "scenes/RestScene.h"
 #include "scenes/RunContext.h"
 #include "scenes/ShopScene.h"
@@ -17,7 +18,16 @@ USING_NS_CC;
 
 namespace {
 
-const float kRowGap = 92.0f;
+// 一张图 9 行，行距 52 是「节点直径 40 + 12 像素空隙」推出来的：
+// 再紧一点，圆和圆之间的连线就短到看不见了，玩家会以为那两个节点没连着。
+//
+// 为什么不是更大：可用高度只有顶栏（约 y=595 的层名）到底部状态行（y=40）这一段，
+// 9 行就是 8 个间隔。52 时整张图高 416，上下各留一百多像素；换成 92 就是 736，
+// 最后一行的名字会掉到屏幕外面去。
+//
+// 以后某张图要加到 10 行，先算 8 + (rows-1)*gap + 20 有没有超过可用高度，再动这里。
+// 单层行数一改，这一行必须跟着改 —— 它和 kFloors 里的行数是绑定的。
+const float kRowGap = 52.0f;
 const float kNodeRadius = 20.0f;
 const int kGlyphSize = 20;
 
@@ -38,6 +48,9 @@ Color4F accentFor(ht::NodeKind kind) {
         case ht::NodeKind::Boss:  return Color4F(0.93f, 0.42f, 0.36f, 1.0f);
         case ht::NodeKind::Rest:  return Color4F(0.40f, 0.82f, 0.64f, 1.0f);
         case ht::NodeKind::Event: return Color4F(0.62f, 0.76f, 0.84f, 1.0f);
+        // 换乘用的是「比整备暖一点」的浅金：它给的是牌和邦布，
+        // 不是回血，配色上不该被当成补给点。
+        case ht::NodeKind::Passage: return Color4F(0.86f, 0.80f, 0.52f, 1.0f);
         default:                  return Color4F(0.36f, 0.82f, 0.92f, 1.0f);
     }
 }
@@ -450,6 +463,11 @@ void MapScene::selectNode(int index) {
             // 整备只跟血量和牌组有关，事件可以拿金币、拿遗物。
             Director::getInstance()->replaceScene(EventScene::createScene(index));
             break;
+        case ht::NodeKind::Passage:
+            // 换乘：回满血 + 取牌 / 领邦布。它有自己的房间，
+            // 因为它不发钱也不打架，和整备、事件的三项都不重合。
+            Director::getInstance()->replaceScene(PassageScene::createScene(index));
+            break;
         default:
             // 战斗、精英、首领走同一条入口 —— 三者都是「进战斗」，
             // 差别只在敌人和奖励，没必要分三条路。
@@ -496,7 +514,11 @@ void MapScene::describeNode(int index) {
         text += "　·　" + foes;
     }
     if (node.kind == ht::NodeKind::Boss) {
-        text += "　·　深潜终点";
+        // 三张图各有自己的首领，但只有最后那张图的终点才是通关。
+        // 前面两个写「这一层的尽头」，玩家才不会在第二层就以为自己打完了。
+        text += node.next.empty() ? "　·　深潜终点" : "　·　这一层的尽头";
+    } else if (node.kind == ht::NodeKind::Passage) {
+        text += "　·　回满生命，再取一张牌或一只邦布";
     } else if (node.kind == ht::NodeKind::Rest) {
         text += StringUtils::format("　·　回血 %d，或锻强一张牌", node.healAmount);
     } else if (node.kind == ht::NodeKind::Event) {
@@ -505,7 +527,8 @@ void MapScene::describeNode(int index) {
         text += "　·　不打架的一格，进去只能选一项";
     }
     const ht::MapFloor& floor = ht::mapFloors()[run.currentFloor()];
-    if (node.row + 1 == floor.endRow && !node.next.empty()) {
+    if (node.row + 1 == floor.endRow && !node.next.empty() &&
+        node.kind != ht::NodeKind::Boss) {
         text += "　·　完成后进入下一层";
     }
 

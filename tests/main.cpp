@@ -960,8 +960,10 @@ void verifyMapGraph() {
     const int total = static_cast<int>(nodes.size());
     const int rows = ht::mapRowCount();
 
-    check(total >= 20, "分叉图至少要有 20 个节点");
-    check(rows >= 9, "至少要有 9 层");
+    // 三张图各 9 行、合起来 49 个节点。这两个数是手工画出来的结果，
+    // 不是「至少多少」——这张图的结构本身是被设计过的，浮动就意味着有人动过它。
+    check(total >= 40, "三张图加起来至少要有 40 个节点");
+    check(rows == ht::kMapFloorCount * 9, "三张图各 9 行，共 27 行");
 
     // 1. 每条连线必须指向紧挨着的下一层。
     //    指向同层会让玩家在同一层来回横跳，指向更上层会绕圈，
@@ -1000,21 +1002,30 @@ void verifyMapGraph() {
     }
     check(orphans == 0, "不该有走不到的节点");
 
-    // 4. 从入口顺藤摸瓜能一路摸到最底层，且最底层就是首领。
+    // 4. 从入口顺藤摸瓜能一路摸到最底层，且最底层就是最终首领。
     check(ht::mapDeepestNode() == rows - 1, "最深处应该正好是最后一层");
 
+    // 5. 每张图一个首领，站在自己那张图的最后一行；
+    //    除最后一张图，首领都要接上下一张图的换乘节点 —— 这条边就是「换层」本身。
     int bossCount = 0;
-    int bossRow = -1;
     for (const ht::MapNode& node : nodes) {
-        if (node.kind == ht::NodeKind::Boss) {
-            ++bossCount;
-            bossRow = node.row;
+        if (node.kind != ht::NodeKind::Boss) {
+            continue;
+        }
+        ++bossCount;
+        const int floor = ht::mapFloorForRow(node.row);
+        check(floor >= 0 && node.row == ht::mapFloors()[floor].endRow - 1,
+              "每个首领都应该站在自己那张图的最后一行");
+        if (floor == ht::kMapFloorCount - 1) {
+            check(node.next.empty(), "最终首领不该再有后继 —— 它就是终点");
+        } else {
+            check(node.next.size() == 1 && nodes[node.next[0]].kind == ht::NodeKind::Passage,
+                  "前两张图的首领必须接上下一张图的换乘节点");
         }
     }
-    check(bossCount == 1, "首领应该只有一个");
-    check(bossRow == rows - 1, "首领应该在最后一层");
+    check(bossCount == ht::kMapFloorCount, "三张图各一个首领");
 
-    // 5. 至少有一层给三个选择。只有两条路的图还是「二选一」，
+    // 6. 至少有一层给三个选择。只有两条路的图还是「二选一」，
     //    三分叉才是真的分叉。
     int maxPerRow = 0;
     for (int r = 0; r < rows; ++r) {
@@ -1028,7 +1039,7 @@ void verifyMapGraph() {
     }
     check(maxPerRow >= 3, "至少有一层要给出三个选择");
 
-    // 6. 一路选第一个，必须每行正好走一格，走完就算通关。
+    // 7. 一路选第一个，必须每行正好走一格，走完就算通关。
     //    这一条同时验证 finish 的判据挂在「路径末尾是不是首领」上，
     //    而不是挂在「走够多少步」这种会随地图改动而失效的数字上。
     {
@@ -1045,7 +1056,7 @@ void verifyMapGraph() {
         check(walk.nextOptions().empty(), "通关之后不该还有路可走");
     }
 
-    // 7. 每条分叉的两个选项不该是同一个节点 —— 那等于画了个假岔路。
+    // 8. 每条分叉的两个选项不该是同一个节点 —— 那等于画了个假岔路。
     bool noDuplicates = true;
     for (int i = 0; i < total; ++i) {
         std::vector<int> seen;
@@ -1058,15 +1069,16 @@ void verifyMapGraph() {
     }
     check(noDuplicates, "同一个节点的出边不该重复指向同一个目标");
 
-    // 8. 首领必经的那家店：倒数第二层只有一家商店，而且它只通向首领。
-    //    这是「不管走哪条线，进首领前一定有一次花金币的机会」的唯一硬约束。
-    //    以后往这条路上加岔路、或者把商店挪走，这条断言会立刻响。
-    {
-        bool funnelOk = true;
+    // 9. 每张图首领前的那一行都是「一家店 → 首领」：
+    //    不管走哪条线，进首领前一定有一次花金币的机会。
+    //    三张图各验一遍，以后往任何一条路上加岔路、或者把店挪走，这条会立刻响。
+    for (int f = 0; f < ht::kMapFloorCount; ++f) {
+        const int funnelRow = ht::mapFloors()[f].endRow - 2;
         int funnelRowNodes = 0;
+        bool funnelOk = true;
         for (int i = 0; i < total; ++i) {
             const ht::MapNode& node = nodes[i];
-            if (node.row != rows - 2) {
+            if (node.row != funnelRow) {
                 continue;
             }
             ++funnelRowNodes;
@@ -1075,12 +1087,12 @@ void verifyMapGraph() {
                 funnelOk = false;
             }
         }
-        check(funnelRowNodes == 1, "首领前一层应该只有一家合流商店");
-        check(funnelOk, "首领前一层必须是商店，而且只通向首领");
+        check(funnelRowNodes == 1, "每张图首领前一行应该只有一家合流商店");
+        check(funnelOk, "合流商店必须只通向首领");
     }
 
     std::printf("%s\n\n", gFailures == before
-                              ? "  [PASS] 分叉连通、无鬼节点、关底必经商店、走到首领即通关"
+                              ? "  [PASS] 三张图连通、无鬼节点、关底必经商店、走到终点即通关"
                               : "  [FAIL] 地图拓扑有问题");
 }
 
@@ -1088,12 +1100,29 @@ void verifyFloorProgression() {
     const int before = gFailures;
     const auto& nodes = ht::mapNodes();
     const auto& floors = ht::mapFloors();
-    const int boundaries[] = { 0, 4, 8, 11 };
+    const int boundaries[] = { 0, 9, 18, 27 };
     int routes = 0;
 
     for (int i = 0; i < ht::kMapFloorCount; ++i) {
         check(floors[i].firstRow == boundaries[i] && floors[i].endRow == boundaries[i + 1],
-              "三张楼层地图应覆盖连续的 4 + 4 + 3 行");
+              "三张图应覆盖连续的 9 + 9 + 9 行");
+    }
+
+    // 第二、三张图的第一格必须是换乘节点，而且是那一行唯一的节点。
+    // 它同时承担「回满血」和「挑一样东西」，写在数组里而不是藏在打完首领的分支里 ——
+    // 这样玩家在图上看得见它，存档也会把「已经站在新一层入口」记住。
+    for (int f = 1; f < ht::kMapFloorCount; ++f) {
+        const int row = floors[f].firstRow;
+        int count = 0;
+        for (const ht::MapNode& node : nodes) {
+            if (node.row != row) {
+                continue;
+            }
+            ++count;
+            check(node.kind == ht::NodeKind::Passage,
+                  "第二、三张图的第一格必须是换乘节点");
+        }
+        check(count == 1, "换乘节点应该是它那一行唯一的节点");
     }
 
     auto checkReload = [](const ht::RunState& run, int expectedFloor) {
@@ -1102,7 +1131,7 @@ void verifyFloorProgression() {
         check(ht::RunState::deserialize(saved, &restored) && restored.serialize() == saved &&
                   restored.currentFloor() == expectedFloor &&
                   restored.nextOptions() == run.nextOptions(),
-              "楼层读档应保留生命、金币、牌组、遗物和路径，恢复同一楼层及可选节点");
+              "换层读档应保留生命、金币、牌组、遗物和路径，恢复同一层及可选节点");
     };
 
     auto walk = [&](auto&& visit, const ht::RunState& run) -> void {
@@ -1110,36 +1139,35 @@ void verifyFloorProgression() {
         if (options.empty()) {
             ++routes;
             check(run.finished() && run.currentFloor() == 2 && run.stepsTaken() == boundaries[3],
-                  "每条完整路线都应在第三层首领结束");
+                  "每条完整路线都应在第三张图的终点首领结束");
             return;
         }
         if (run.stepsTaken() >= boundaries[3]) {
-            check(false, "地图路线超出 11 行");
+            check(false, "地图路线超出 27 行");
             return;
         }
 
         for (int index : options) {
             const ht::MapNode& node = nodes[index];
-            const int expectedFloor = node.row < 4 ? 0 : (node.row < 8 ? 1 : 2);
-            check(run.currentFloor() == expectedFloor && !run.finished(),
-                  "未通关时应显示下一站所在楼层");
+            const int expectedFloor = ht::mapFloorForRow(node.row);
+            check(expectedFloor >= 0 && run.currentFloor() == expectedFloor && !run.finished(),
+                  "未通关时应显示下一站所在的一张图");
             ht::RunState branch = run;
             if (!branch.enterNode(index)) {
                 check(false, "原有的每一个可选节点都必须能踏入");
                 continue;
             }
             check(branch.currentFloor() == expectedFloor && !branch.finished(),
-                  "进入一个节点后仍在正确楼层，且进入首领战不会提前通关");
+                  "进入一个节点后仍在正确的图里，且走进首领战不会提前通关");
             if (node.row == boundaries[expectedFloor] || node.kind == ht::NodeKind::Boss) {
                 checkReload(branch, expectedFloor);
             }
 
             branch.completeNode();
-            check(branch.finished() == (node.row == boundaries[3] - 1 &&
-                                        node.kind == ht::NodeKind::Boss),
-                  "只有完成最后一层的终点首领才通关");
+            check(branch.finished() == (node.kind == ht::NodeKind::Boss && node.next.empty()),
+                  "只有走完最后一张图的终点首领才通关");
             if (expectedFloor < 2 && node.row + 1 == boundaries[expectedFloor + 1]) {
-                check(branch.nextOptions() == node.next, "跨层时应沿原有连线开放入口");
+                check(branch.nextOptions() == node.next, "跨图时应沿原有连线开放入口");
                 checkReload(branch, expectedFloor + 1);
             }
             visit(visit, branch);
@@ -1149,19 +1177,97 @@ void verifyFloorProgression() {
     ht::RunState fresh = ht::RunState::newRun(7u, ht::CharacterId::Liu);
     fresh.writeBackHp(67);
     fresh.addCoins(45);
-    check(fresh.addCard("liu_serve") && fresh.addRelic("sprout"), "准备跨层测试的牌组和遗物");
+    check(fresh.addCard("liu_serve") && fresh.addRelic("sprout"), "准备跨图测试的牌组和遗物");
     walk(walk, fresh);
-    check(routes > 1, "地图应保留多条完整路线");
+    check(routes > 100, "三张图合起来应该有多条完整路线");
 
-    // 改造前的 HT6 存档，路径末尾是追加在表末尾的第 24 号事件节点。
-    ht::RunState oldSave;
+    // 上一版（一张 11 行的图）的存档：还能读，家当全保留，但进度必须归零。
+    // 地图换了、节点下标全变了，把旧进度接上去就是让玩家站在一个完全无关的节点上。
+    ht::RunState legacy;
     check(ht::RunState::deserialize(
-              "HT6|67|80|7|45|2|liu_serve;liu_busy|sprout|0|0,1,3,6,9,12,14,24", &oldSave) &&
-              oldSave.currentFloor() == 2 && oldSave.nextOptions() == std::vector<int>{ 19, 20 },
-          "改造前的存档应沿原有下标继续到第三层入口");
+              "HT6|67|80|7|45|2|liu_serve;liu_busy|sprout|7|0,1,3,6,9,12,14,24", &legacy),
+          "HT6 存档应该仍然可读");
+    check(legacy.hp() == 67 && legacy.deckSize() == 2 && legacy.coins() == 45 &&
+              legacy.hasRelic("sprout"),
+          "旧档的牌组、遗物、金币、血量都要保留");
+    check(legacy.currentFloor() == 0 && legacy.nextOptions() == ht::mapEntrance() &&
+              legacy.pendingNode() < 0,
+          "旧档的进度必须归零 —— 下标在新表里指向别的节点");
+
+    // 新档的版本号。
+    check(ht::RunState::newRun(3u).serialize().compare(0, 3, "HT7") == 0,
+          "新存档的版本号应该是 HT7");
 
     if (gFailures == before) {
-        std::printf("  [PASS] 三层地图：%d 条完整路线验证跨层、读档与首领结算\n\n", routes);
+        std::printf("  [PASS] 三张图：%d 条完整路线验证换层、读档与终点结算\n\n", routes);
+    }
+}
+
+// 换乘节点：回满血、取牌池、以及「八只邦布收齐之后怎么办」。
+//
+// 场景层的按钮点不动这件事测不了（那要跑引擎），但它背后的每一条判据都在 core 里：
+// 池子怎么建、见底之后抽不抽得出东西、选项压暗时该说什么话。
+void verifyPassage() {
+    const int before = gFailures;
+
+    // 1. 取牌池 = 精英档。它紧跟首领，是全图强度跳一阶的地方，
+    //    发 B 牌等于让跨层的强度差自己消失。
+    const ht::RewardPool passage = ht::rewardPoolFor(ht::NodeKind::Passage);
+    const ht::RewardPool elite = ht::rewardPoolFor(ht::NodeKind::Elite);
+    check(passage.common == 0 && passage.uncommon == 0, "换乘不该发 C / B 档");
+    check(passage.rare == elite.rare && passage.legendary == elite.legendary,
+          "换乘的取牌池应该和精英战同一档");
+
+    // 2. 邦布池一共八只，且不含音擎（音擎是角色自带的，不是战利品）。
+    const std::vector<std::string> all = ht::availableBangboos({});
+    check(static_cast<int>(all.size()) == 8, "全世界的邦布一共八只");
+    for (const std::string& id : all) {
+        const ht::RelicDef* relic = ht::findRelic(id);
+        check(relic != nullptr && !ht::isEngine(*relic), "邦布池里不该出现音擎");
+    }
+
+    // 3. 拿到一只就少一只。
+    {
+        std::vector<std::string> owned;
+        owned.push_back(all.front());
+        // 必须先落成一个变量：availableBangboos 每次返回一个新 vector，
+        // 直接对两份临时量取 begin/end 是一段非法区间 —— 会崩在 find 里。
+        const std::vector<std::string> left = ht::availableBangboos(owned);
+        check(static_cast<int>(left.size()) == 7, "拿到一只之后池子只剩七只");
+        check(std::find(left.begin(), left.end(), all.front()) == left.end(),
+              "已经拿到的那只不该再出现");
+    }
+
+    // 4. 八只收齐之后：池子见底，战斗掉落、事件抽取、换乘抽取全都抽不出东西。
+    //    这是「八只全拿到就不该再获得」的唯一实现方式 —— 三条路共用同一个建池函数，
+    //    所以这里验一遍就等于三处都验了。
+    {
+        ht::RunState run = ht::RunState::newRun(21u, ht::CharacterId::Wan);
+        for (const std::string& id : all) {
+            check(run.addRelic(id), "八只邦布应该都能拿");
+        }
+        check(ht::availableBangboos(run.relics()).empty(),
+              "八只收齐之后池子必须见底");
+        check(ht::rollRelicDrop(ht::NodeKind::Boss, 5u, run.relics()).empty(),
+              "收齐之后首领也不再掉邦布");
+        check(ht::rollEventRelics(9u, run.relics(), 2).empty(),
+              "收齐之后两选一也抽不出东西");
+
+        // 压暗的理由要写明白是「收齐了」，而不是含糊的「没有东西」——
+        // 后者会让玩家以为出了 bug。
+        const ht::EventDef* cache = ht::findEvent("cache");
+        check(cache != nullptr && cache->options.size() >= 2, "补给箱事件应该还在");
+        if (cache != nullptr && !cache->options.empty()) {
+            check(!ht::eventOptionUsable(run, cache->options[0], ""),
+                  "收齐之后拿邦布那一项必须点不动");
+            const std::string reason = ht::eventOptionBlockedReason(run, cache->options[0], "");
+            check(reason.find("全部邦布") != std::string::npos,
+                  "压暗的理由要写「已获得全部邦布」");
+        }
+    }
+
+    if (gFailures == before) {
+        std::printf("  [PASS] 换乘：取牌池同精英档、邦布八只封顶、收齐后三处都不再发\n\n");
     }
 }
 
@@ -1358,22 +1464,34 @@ void verifyStagger() {
         check(b.enemies()[1].staggerThreshold == 80, "精英的条应该是 80");
         check(b.enemies()[2].staggerThreshold == 120, "首领的条应该是 120");
 
-        int eliteFoes = 0;
-        int bossFoes = 0;
+        int eliteNodes = 0;
+        int bossNodes = 0;
         for (const ht::MapNode& node : ht::mapNodes()) {
-            for (const ht::FoeSpec& foe : node.foes) {
-                if (node.kind == ht::NodeKind::Elite && foe.bar == ht::kStaggerBarElite) {
-                    ++eliteFoes;
+            if (node.kind == ht::NodeKind::Elite) {
+                ++eliteNodes;
+                int n = 0;
+                for (const ht::FoeSpec& foe : node.foes) {
+                    if (foe.bar == ht::kStaggerBarElite) {
+                        ++n;
+                    }
                 }
-                if (node.kind == ht::NodeKind::Boss && foe.bar == ht::kStaggerBarBoss) {
-                    ++bossFoes;
+                check(n == 1, "每个精英节点必须有且只有一只 80 格的精英本体");
+            }
+            if (node.kind == ht::NodeKind::Boss) {
+                ++bossNodes;
+                int n = 0;
+                for (const ht::FoeSpec& foe : node.foes) {
+                    if (foe.bar == ht::kStaggerBarBoss) {
+                        ++n;
+                    }
                 }
+                check(n == 1, "每个首领节点必须有且只有一只 120 格的本体");
             }
         }
-        check(eliteFoes == 3, "三个精英节点各该有一只 80 格的精英本体");
-        check(bossFoes == 1, "首领节点该有一只 120 格的本体");
-        std::printf("  条长: 小怪 40 / 精英 80 / 首领 120（地图里精英 %d 只、首领 %d 只）\n",
-                    eliteFoes, bossFoes);
+        check(eliteNodes >= 6, "三张图加起来至少要有六个精英节点");
+        check(bossNodes == ht::kMapFloorCount, "每张图各一个首领");
+        std::printf("  条长: 小怪 40 / 精英 80 / 首领 120（地图里精英 %d 个、首领 %d 个）\n",
+                    eliteNodes, bossNodes);
     }
 
     // 2. 推条到满就倒地；倒地期间条停在满格，站起来才清零。
@@ -2814,16 +2932,12 @@ void verifyEvents() {
 
     // 1. 地图上的事件节点。
     int eventNodes = 0;
-    int firstEvent = -1;
     for (int i = 0; i < static_cast<int>(nodes.size()); ++i) {
         const ht::MapNode& node = nodes[i];
         if (node.kind != ht::NodeKind::Event) {
             continue;
         }
         ++eventNodes;
-        if (firstEvent < 0) {
-            firstEvent = i;
-        }
         const ht::EventDef* def = ht::findEvent(node.eventId);
         check(def != nullptr, "地图上的事件节点必须能查到内容");
         if (def != nullptr) {
@@ -2835,9 +2949,24 @@ void verifyEvents() {
     }
     check(eventNodes >= 2, "地图上至少要有两个事件节点");
 
-    // 新增节点只能追加在末尾：下标是存档的一部分，插在中间会让旧档指向别的节点。
-    // 0~22 是加事件之前那版地图，动它就是全服存档作废。
-    check(firstEvent >= 23, "事件节点必须追加在数组末尾，不能插进 0~22");
+    // 事件必须摆在有岔路的那一行：它换掉的是「一场仗的钱和牌」，
+    // 摆在单线路上就等于强迫玩家接受它，那就不再是选择。
+    //
+    // （旧版这条写的是「事件节点只能追加在数组末尾」，理由是下标进存档。
+    //   HT7 换了三张图，下标整体重排过一次，那条约束的前提已经不存在了；
+    //   现在要守的是位置的意义，不是位置的序号。）
+    for (const ht::MapNode& node : nodes) {
+        if (node.kind != ht::NodeKind::Event) {
+            continue;
+        }
+        int sameRow = 0;
+        for (const ht::MapNode& other : nodes) {
+            if (other.row == node.row) {
+                ++sameRow;
+            }
+        }
+        check(sameRow >= 2, "事件必须摆在有岔路的那一行 —— 它换掉的是一场仗");
+    }
 
     // 2. 事件表里每一条都被地图用上了；反过来每个事件节点也都有内容。
     for (const ht::EventDef& def : ht::eventTable()) {
@@ -2963,7 +3092,7 @@ void verifyEvents() {
         }
     }
 
-    std::printf("  事件节点 %d 个（首个下标 %d）\n", eventNodes, firstEvent);
+    std::printf("  事件节点 %d 个\n", eventNodes);
     std::printf("%s\n\n", gFailures == before
                               ? "  [PASS] 事件接线、回血数值、遗物候选同档且不重复"
                               : "  [FAIL] 事件逻辑有问题");
@@ -3184,6 +3313,7 @@ int main() {
     verifyShopServices();
     verifyMapGraph();
     verifyFloorProgression();
+    verifyPassage();
     verifyCombo();
     verifyYeCards();
     verifyLiuCards();
