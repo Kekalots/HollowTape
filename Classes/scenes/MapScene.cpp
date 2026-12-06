@@ -17,13 +17,7 @@ USING_NS_CC;
 
 namespace {
 
-// 十一层从上排到下。52 是「节点直径 40 + 12 像素空隙」推出来的：
-// 再紧一点，圆和圆之间的连线就短到看不见了，玩家会以为那两个节点没连着。
-//
-// 这组数字是跟着层数走的：10 层时用 58 / 半径 22，末段加了一家合流商店之后
-// 变成 11 层，总高 520 正好塞进顶栏和底部状态行之间，不用滚动。
-// 以后再加层，先算 24 + (rows-1)*gap + 22 有没有超过可用高度，再动这里。
-const float kRowGap = 52.0f;
+const float kRowGap = 92.0f;
 const float kNodeRadius = 20.0f;
 const int kGlyphSize = 20;
 
@@ -110,7 +104,9 @@ bool MapScene::init() {
     ht::RunState& run = RunContext::run();
     const std::vector<ht::MapNode>& nodes = ht::mapNodes();
     const int count = static_cast<int>(nodes.size());
-    const int rows = ht::mapRowCount();
+    const int floorIndex = run.currentFloor();
+    const ht::MapFloor& floor = ht::mapFloors()[floorIndex];
+    const int rows = floor.endRow - floor.firstRow;
     const std::vector<int> options = run.nextOptions();
     const int lastNode = run.lastNode();
     const std::vector<int>& walked = run.path();
@@ -188,14 +184,26 @@ bool MapScene::init() {
     progressLabel->setPosition(Vec2(right - 56.0f, barY - 15.0f));
     addChild(progressLabel, 10);
 
+    auto* floorLabel = UIKit::label(
+        StringUtils::format("第 %d / %d 层　·　%s",
+                            floorIndex + 1, ht::kMapFloorCount, floor.name),
+        30, Color3B(200, 216, 230));
+    floorLabel->setPosition(Vec2(center.x, top - 125.0f));
+    addChild(floorLabel, 10);
+
     // —— 地图坐标 ——
     const float mapCenterY = center.y - 10.0f;
     const float mapTopY = mapCenterY + static_cast<float>(rows - 1) * kRowGap * 0.5f;
 
     std::vector<Vec2> points(count);
+    std::vector<int> shownNodes;
     for (int i = 0; i < count; ++i) {
+        if (!floor.containsRow(nodes[i].row)) {
+            continue;
+        }
+        shownNodes.push_back(i);
         points[i].set(center.x + nodes[i].x,
-                      mapTopY - static_cast<float>(nodes[i].row) * kRowGap);
+                      mapTopY - static_cast<float>(nodes[i].row - floor.firstRow) * kRowGap);
     }
 
     // —— 连线 ——
@@ -203,9 +211,9 @@ bool MapScene::init() {
     auto* links = DrawNode::create();
     addChild(links, 1);
 
-    for (int i = 0; i < count; ++i) {
+    for (int i : shownNodes) {
         for (int j : nodes[i].next) {
-            if (j < 0 || j >= count) {
+            if (j < 0 || j >= count || !floor.containsRow(nodes[j].row)) {
                 continue;
             }
 
@@ -237,7 +245,7 @@ bool MapScene::init() {
     }
 
     // —— 节点 ——
-    for (int i = 0; i < count; ++i) {
+    for (int i : shownNodes) {
         const ht::MapNode& node = nodes[i];
         const bool done = isDone(i);
         const bool open = isOpen(i);
@@ -294,8 +302,7 @@ bool MapScene::init() {
     }
 
     // —— 悬停指示 ——
-    // 一个可移动的圆圈，而不是给每个节点配一个 listener：
-    // 23 个节点各挂一个 mouse listener，鼠标一移动就是 23 次命中测试。
+    // 共用一个悬停圆圈，命中检测只检查当前楼层的节点。
     _hoverRing = DrawNode::create();
     _hoverRing->drawCircle(Vec2::ZERO, kNodeRadius + 7.0f, 0.0f, 48, false,
                            Color4F(0.92f, 0.96f, 1.0f, 0.55f));
@@ -327,6 +334,9 @@ bool MapScene::init() {
         _idleText = "深潜已完成";
         _idleColor = Color3B(150, 220, 180);
     }
+    if (lastNode >= 0 && nodes[lastNode].row < floor.firstRow && run.pendingNode() < 0) {
+        _idleText = StringUtils::format("已抵达第 %d 层　·　%s", floorIndex + 1, _idleText.c_str());
+    }
 
     _statusLabel = UIKit::label(_idleText, 19, _idleColor);
     _statusLabel->setPosition(Vec2(center.x, origin.y + 40.0f));
@@ -335,8 +345,8 @@ bool MapScene::init() {
     // —— 交互 ——
     // options 按值捕获：命中测试在鼠标每移动一像素时都会跑一遍，
     // 在里面反复调 nextOptions() 等于每次移动都新建一个 vector。
-    auto hitTest = [points, count, options](const Vec2& world) -> int {
-        for (int i = 0; i < count; ++i) {
+    auto hitTest = [points, shownNodes, options](const Vec2& world) -> int {
+        for (int i : shownNodes) {
             if (world.distance(points[i]) <= kNodeRadius + 10.0f) {
                 return i;
             }
@@ -412,7 +422,7 @@ void MapScene::selectNode(int index) {
     // 两份规则一旦漂移，就会出现「地图上亮着、点下去没反应」这种最难查的问题。
     const std::vector<int> options = run.nextOptions();
     if (std::find(options.begin(), options.end(), index) == options.end()) {
-        setStatus("路径未打通 —— 只能前往紧挨着的下一层", Color3B(146, 108, 96));
+        setStatus("路径未打通，选择亮起的可达节点", Color3B(146, 108, 96));
         return;
     }
 
@@ -425,6 +435,7 @@ void MapScene::selectNode(int index) {
         return;
     }
     _busy = true;
+    RunContext::saveRun();
 
     switch (nodes[index].kind) {
         case ht::NodeKind::Shop:
@@ -485,13 +496,17 @@ void MapScene::describeNode(int index) {
         text += "　·　" + foes;
     }
     if (node.kind == ht::NodeKind::Boss) {
-        text += "　·　这一层的终点";
+        text += "　·　深潜终点";
     } else if (node.kind == ht::NodeKind::Rest) {
         text += StringUtils::format("　·　回血 %d，或锻强一张牌", node.healAmount);
     } else if (node.kind == ht::NodeKind::Event) {
         // 不剧透事件内容：名字（「渗水的泉眼」）已经是提示了，
         // 状态行再写一遍「这里能回血」就等于替玩家做了判断。
         text += "　·　不打架的一格，进去只能选一项";
+    }
+    const ht::MapFloor& floor = ht::mapFloors()[run.currentFloor()];
+    if (node.row + 1 == floor.endRow && !node.next.empty()) {
+        text += "　·　完成后进入下一层";
     }
 
     Color3B color(120, 128, 142);

@@ -52,6 +52,9 @@ public:
     int stepsTaken() const { return static_cast<int>(_path.size()); }
     int nodeCount() const;
 
+    // 地图显示的楼层下标（从 0 开始），由当前节点或下一步可达的节点决定。
+    int currentFloor() const;
+
     // 此刻可以前往的节点。站在路口时是整层入口，进度中时是上一关的 next，
     // 已经进了一关但还没打完时只有那一关自己。
     // 返回值是全局下标，直接拿去建场景，不需要再做一次转换。
@@ -73,8 +76,7 @@ public:
     // 战斗胜利、整备选完、离开商店都调这一个，语义统一。
     void completeNode();
 
-    // 打完首领 = 这一局结束。判据用「路径最后一个节点」，而不是层数：
-    // 层数只描述画在第几行，跟走没走到底没有必然关系。
+    // 完成第三层的终点首领后通关。仅到达首领门口或踏入战斗仍可存档。
     bool finished() const;
     bool alive() const { return _hp > 0; }
 

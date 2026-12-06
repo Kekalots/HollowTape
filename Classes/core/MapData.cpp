@@ -10,6 +10,12 @@ namespace ht {
 
 namespace {
 
+constexpr std::array<MapFloor, kMapFloorCount> kFloors = {{
+    { "外围潜航", 0, 4 },
+    { "沉降回廊", 4, 8 },
+    { "以骸巢域", 8, 11 },
+}};
+
 // 字段顺序：name, kind, row, x, next, foes, healAmount
 //
 // 画这张图时守三条规矩：
@@ -42,7 +48,7 @@ namespace {
 // 合并这一层不是为了好看，是为了让 row7 那个「赌精英换遗物」的选择有个结算口：
 // 如果打完精英就直奔首领，金子只能烂在口袋里，赌就变成了纯亏。
 //
-// 全图 11 层 25 个节点。层高按 52 排，一屏放得下，不需要滚动。
+// 全图 11 行 25 个节点；楼层由全图行号划分，节点下标和连线照旧。
 const MapNode kNodes[] = {
     // ---- row 0：入口，没有选择 ----
     { "潜航入口", NodeKind::Battle, 0, 0.0f, { 1, 2 },
@@ -146,6 +152,19 @@ const std::vector<MapNode>& mapNodes() {
         return list;
     }();
     return kList;
+}
+
+const std::array<MapFloor, kMapFloorCount>& mapFloors() {
+    return kFloors;
+}
+
+int mapFloorForRow(int row) {
+    for (int i = 0; i < kMapFloorCount; ++i) {
+        if (kFloors[i].containsRow(row)) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 int mapRowCount() {

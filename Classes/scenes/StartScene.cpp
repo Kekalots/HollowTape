@@ -64,7 +64,8 @@ bool StartScene::init() {
         }
 
         auto* saveInfo = UIKit::label(
-            StringUtils::format("下一站　%s", nextName.c_str()), 24,
+            StringUtils::format("第 %d / %d 层　·　下一站 %s",
+                                run.currentFloor() + 1, ht::kMapFloorCount, nextName.c_str()), 24,
             Color3B(148, 200, 208));
         saveInfo->setPosition(Vec2(center.x, center.y + 78.0f));
         addChild(saveInfo);

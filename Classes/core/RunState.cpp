@@ -243,6 +243,12 @@ std::vector<int> RunState::nextOptions() const {
     return out;
 }
 
+int RunState::currentFloor() const {
+    const std::vector<int> options = nextOptions();
+    const int anchor = options.empty() ? lastNode() : options.front();
+    return anchor < 0 ? 0 : mapFloorForRow(mapNodes()[anchor].row);
+}
+
 bool RunState::enterNode(int index) {
     // 已经在一关里就不能进别的关 —— 那是「战斗打到一半点了地图上另一个点」
     // 这种状态，一旦允许，血量结算和金币结算就会串。
@@ -268,8 +274,12 @@ void RunState::abandonNode() {
 bool RunState::finished() const {
     const std::vector<MapNode>& nodes = mapNodes();
     const int last = lastNode();
-    return last >= 0 && last < static_cast<int>(nodes.size()) &&
-           nodes[last].kind == NodeKind::Boss;
+    if (last < 0 || last >= static_cast<int>(nodes.size())) {
+        return false;
+    }
+    const MapNode& node = nodes[last];
+    return node.kind == NodeKind::Boss && node.next.empty() &&
+           mapFloors().back().containsRow(node.row);
 }
 
 bool RunState::addCard(const std::string& id) {
@@ -529,8 +539,8 @@ bool RunState::deserialize(const std::string& text, RunState* out) {
         if (!parseInt(parts[iAt], &atCode)) {
             return false;
         }
-        run._at = atCode - 1;
-        if (run._at < -1 || run._at >= total) {
+        const int pending = atCode - 1;
+        if (pending < -1 || pending >= total) {
             return false;
         }
 
@@ -546,9 +556,8 @@ bool RunState::deserialize(const std::string& text, RunState* out) {
             }
         }
 
-        // 站在路口却又带着路径：说明 _at 和 _path 有一处坏了。
-        // 这种状态画出来的地图会出现「两个当前节点」，必须在读档时挡住。
-        if (run._at >= 0 && !run._path.empty()) {
+        // 路径记录的是已完成节点，待处理节点应当能从路径末端（或入口）前往。
+        if (pending >= 0 && !run.enterNode(pending)) {
             return false;
         }
     }

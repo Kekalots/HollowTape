@@ -1,16 +1,27 @@
 #pragma once
 
+#include <array>
 #include <string>
 #include <vector>
 
 namespace ht {
+
+constexpr int kMapFloorCount = 3;
+
+struct MapFloor {
+    const char* name;
+    int firstRow;
+    int endRow;  // 不含这一行
+
+    bool containsRow(int row) const { return row >= firstRow && row < endRow; }
+};
 
 enum class NodeKind {
     Battle,   // 普通战斗
     Rest,     // 整备：回血或锻牌，不打架
     Elite,    // 精英战斗
     Shop,     // 集散所：用金币换指定的牌
-    Boss,     // 首领：这一层的终点，打完这局就结束
+    Boss,     // 首领：完成最后一层的终点首领后通关
     Event,    // 事件：一段带选项的处境，不打架
 };
 
@@ -42,7 +53,7 @@ struct FoeSpec {
 struct MapNode {
     std::string name;
     NodeKind kind = NodeKind::Battle;
-    int row = 0;               // 第几层，0 是最上面（入口），越大越深
+    int row = 0;               // 全图行号，0 是入口，越大越深
     float x = 0.0f;            // 相对屏幕中心的横向偏移
     std::vector<int> next;     // 下一层可去的节点下标。首领节点为空
     std::vector<FoeSpec> foes; // 战斗节点的敌人队伍，非战斗节点为空
@@ -75,7 +86,12 @@ struct MapNode {
 // 而手工画的图能保证每一次分叉都在问一个有意义的问题。
 const std::vector<MapNode>& mapNodes();
 
-// 层数（行数）。0 表示空图，视图层用它算纵向排版。
+const std::array<MapFloor, kMapFloorCount>& mapFloors();
+
+// 返回全图行号所属的楼层下标（从 0 开始）；行号越界时返回 -1。
+int mapFloorForRow(int row);
+
+// 全图行数，跨楼层累计。
 int mapRowCount();
 
 // 入口层（row == 0）的节点下标。新一局出发时这几个是唯一选项。

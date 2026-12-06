@@ -1028,7 +1028,7 @@ void verifyMapGraph() {
     }
     check(maxPerRow >= 3, "至少有一层要给出三个选择");
 
-    // 6. 一路选第一个，必须每层正好走一格，走完就算通关。
+    // 6. 一路选第一个，必须每行正好走一格，走完就算通关。
     //    这一条同时验证 finish 的判据挂在「路径末尾是不是首领」上，
     //    而不是挂在「走够多少步」这种会随地图改动而失效的数字上。
     {
@@ -1040,7 +1040,7 @@ void verifyMapGraph() {
             walk.completeNode();
             ++steps;
         }
-        check(steps == rows, "一路走到底应该正好经过每一层");
+        check(steps == rows, "一路走到底应该正好经过每一行");
         check(walk.finished(), "走到底之后应该算通关");
         check(walk.nextOptions().empty(), "通关之后不该还有路可走");
     }
@@ -1082,6 +1082,87 @@ void verifyMapGraph() {
     std::printf("%s\n\n", gFailures == before
                               ? "  [PASS] 分叉连通、无鬼节点、关底必经商店、走到首领即通关"
                               : "  [FAIL] 地图拓扑有问题");
+}
+
+void verifyFloorProgression() {
+    const int before = gFailures;
+    const auto& nodes = ht::mapNodes();
+    const auto& floors = ht::mapFloors();
+    const int boundaries[] = { 0, 4, 8, 11 };
+    int routes = 0;
+
+    for (int i = 0; i < ht::kMapFloorCount; ++i) {
+        check(floors[i].firstRow == boundaries[i] && floors[i].endRow == boundaries[i + 1],
+              "三张楼层地图应覆盖连续的 4 + 4 + 3 行");
+    }
+
+    auto checkReload = [](const ht::RunState& run, int expectedFloor) {
+        ht::RunState restored;
+        const std::string saved = run.serialize();
+        check(ht::RunState::deserialize(saved, &restored) && restored.serialize() == saved &&
+                  restored.currentFloor() == expectedFloor &&
+                  restored.nextOptions() == run.nextOptions(),
+              "楼层读档应保留生命、金币、牌组、遗物和路径，恢复同一楼层及可选节点");
+    };
+
+    auto walk = [&](auto&& visit, const ht::RunState& run) -> void {
+        const auto options = run.nextOptions();
+        if (options.empty()) {
+            ++routes;
+            check(run.finished() && run.currentFloor() == 2 && run.stepsTaken() == boundaries[3],
+                  "每条完整路线都应在第三层首领结束");
+            return;
+        }
+        if (run.stepsTaken() >= boundaries[3]) {
+            check(false, "地图路线超出 11 行");
+            return;
+        }
+
+        for (int index : options) {
+            const ht::MapNode& node = nodes[index];
+            const int expectedFloor = node.row < 4 ? 0 : (node.row < 8 ? 1 : 2);
+            check(run.currentFloor() == expectedFloor && !run.finished(),
+                  "未通关时应显示下一站所在楼层");
+            ht::RunState branch = run;
+            if (!branch.enterNode(index)) {
+                check(false, "原有的每一个可选节点都必须能踏入");
+                continue;
+            }
+            check(branch.currentFloor() == expectedFloor && !branch.finished(),
+                  "进入一个节点后仍在正确楼层，且进入首领战不会提前通关");
+            if (node.row == boundaries[expectedFloor] || node.kind == ht::NodeKind::Boss) {
+                checkReload(branch, expectedFloor);
+            }
+
+            branch.completeNode();
+            check(branch.finished() == (node.row == boundaries[3] - 1 &&
+                                        node.kind == ht::NodeKind::Boss),
+                  "只有完成最后一层的终点首领才通关");
+            if (expectedFloor < 2 && node.row + 1 == boundaries[expectedFloor + 1]) {
+                check(branch.nextOptions() == node.next, "跨层时应沿原有连线开放入口");
+                checkReload(branch, expectedFloor + 1);
+            }
+            visit(visit, branch);
+        }
+    };
+
+    ht::RunState fresh = ht::RunState::newRun(7u, ht::CharacterId::Liu);
+    fresh.writeBackHp(67);
+    fresh.addCoins(45);
+    check(fresh.addCard("liu_serve") && fresh.addRelic("sprout"), "准备跨层测试的牌组和遗物");
+    walk(walk, fresh);
+    check(routes > 1, "地图应保留多条完整路线");
+
+    // 改造前的 HT6 存档，路径末尾是追加在表末尾的第 24 号事件节点。
+    ht::RunState oldSave;
+    check(ht::RunState::deserialize(
+              "HT6|67|80|7|45|2|liu_serve;liu_busy|sprout|0|0,1,3,6,9,12,14,24", &oldSave) &&
+              oldSave.currentFloor() == 2 && oldSave.nextOptions() == std::vector<int>{ 19, 20 },
+          "改造前的存档应沿原有下标继续到第三层入口");
+
+    if (gFailures == before) {
+        std::printf("  [PASS] 三层地图：%d 条完整路线验证跨层、读档与首领结算\n\n", routes);
+    }
 }
 
 }
@@ -3072,7 +3153,7 @@ int main() {
     // 路径里塞一个不存在的节点下标
     saveOk = saveOk && !ht::RunState::deserialize(
         "HT5|70|70|1|0|quick_slash;no_trace||0|999", &bad);
-    // 既进了一关（at 编码 1 表示 0 号节点）又带着路径 —— 两个字段互相矛盾
+    // 0 号节点已经走过，也无法从路径末端 1 号节点返回。
     saveOk = saveOk && !ht::RunState::deserialize(
         "HT5|70|70|1|0|quick_slash;no_trace||1|0,1", &bad);
 
@@ -3102,6 +3183,7 @@ int main() {
     verifyRelics();
     verifyShopServices();
     verifyMapGraph();
+    verifyFloorProgression();
     verifyCombo();
     verifyYeCards();
     verifyLiuCards();
