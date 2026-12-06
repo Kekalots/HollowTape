@@ -1,5 +1,8 @@
 #include "ui/UIKit.h"
+#include "ui/Theme.h"
 
+#include <algorithm>
+#include <cmath>
 #include <new>
 #include <vector>
 
@@ -8,6 +11,53 @@ USING_NS_CC;
 namespace {
 
 const char* kFontName = "Microsoft YaHei";
+
+constexpr float kPi = 3.14159265358979f;
+
+// 生成全圆角矩形的一圈顶点（逆时针），供 DrawNode::drawPolygon 填充。
+//
+// 为什么不直接用 drawSolidRect + drawRect：那两个只有直角。圆角要自己铺顶点，
+// 每段圆弧拆 4 段，肉眼已经分不出是折线。
+void roundedRectPoly(std::vector<Vec2>& pts, const Vec2& o, const Size& s, float r) {
+    r = std::min(r, std::min(s.width, s.height) * 0.5f);
+    const int seg = 3;
+    const float x0 = o.x;
+    const float y0 = o.y;
+    const float x1 = o.x + s.width;
+    const float y1 = o.y + s.height;
+    auto arc = [&](float cx, float cy, float a0, float a1) {
+        for (int i = 0; i <= seg; ++i) {
+            const float t = (a0 + (a1 - a0) * static_cast<float>(i) / seg) * kPi / 180.0f;
+            pts.push_back(Vec2(cx + r * std::cos(t), cy + r * std::sin(t)));
+        }
+    };
+    arc(x0 + r, y0 + r, 180.0f, 270.0f);  // 左下
+    arc(x0 + r, y1 - r, 90.0f, 180.0f);   // 左上
+    arc(x1 - r, y1 - r, 0.0f, 90.0f);     // 右上
+    arc(x1 - r, y0 + r, 270.0f, 360.0f);  // 右下
+}
+
+// 只圆顶部两个角（卡面顶部色带、页眉用），底部保持直角。
+void roundedRectTopPoly(std::vector<Vec2>& pts, const Vec2& o, const Size& s, float r) {
+    r = std::min(r, std::min(s.width, s.height) * 0.5f);
+    const int seg = 3;
+    const float x0 = o.x;
+    const float y0 = o.y;
+    const float x1 = o.x + s.width;
+    const float y1 = o.y + s.height;
+    pts.push_back(Vec2(x0, y0));
+    pts.push_back(Vec2(x1, y0));
+    pts.push_back(Vec2(x1, y1 - r));
+    for (int i = 0; i <= seg; ++i) {  // 右上角 0°→90°
+        const float t = (0.0f + 90.0f * static_cast<float>(i) / seg) * kPi / 180.0f;
+        pts.push_back(Vec2(x1 - r + r * std::cos(t), y1 - r + r * std::sin(t)));
+    }
+    pts.push_back(Vec2(x0 + r, y1));
+    for (int i = 0; i <= seg; ++i) {  // 左上角 90°→180°
+        const float t = (90.0f + 90.0f * static_cast<float>(i) / seg) * kPi / 180.0f;
+        pts.push_back(Vec2(x0 + r + r * std::cos(t), y1 - r + r * std::sin(t)));
+    }
+}
 
 class TextButton : public Node {
 public:
@@ -90,20 +140,16 @@ private:
     void redraw(bool pressed) {
         _bg->clear();
 
-        const Color4F fill = pressed ? Color4F(0.16f, 0.52f, 0.60f, 0.55f)
-                                     : Color4F(0.07f, 0.08f, 0.10f, 0.90f);
-        const Color4F stroke = pressed ? Color4F(0.36f, 0.92f, 0.98f, 1.0f)
-                                       : Color4F(0.28f, 0.38f, 0.45f, 1.0f);
+        const Color4F fill = pressed ? Theme::kButtonFillPressed : Theme::kButtonFill;
+        const Color4F stroke = pressed ? Theme::kButtonStrokePressed : Theme::kButtonStroke;
 
-        const Vec2 bl(0.0f, 0.0f);
-        const Vec2 tr(_size.width, _size.height);
-
-        _bg->drawSolidRect(bl, tr, fill);
-        _bg->drawRect(bl, tr, stroke);
+        // 圆角 + 右下投影：按钮从「一块平色」变成「浮起来的一块」。
+        UIKit::drawPanel(_bg, Vec2::ZERO, _size, fill, 9.0f, stroke, 1.5f,
+                         Theme::kShadow, 2.0f);
 
         if (_label) {
             _label->setColor(pressed ? Color3B(255, 255, 255)
-                                     : Color3B(196, 208, 220));
+                                     : Theme::kTextButton);
         }
     }
 
@@ -135,6 +181,60 @@ void setButtonText(Node* button, const std::string& text) {
     if (auto* btn = dynamic_cast<TextButton*>(button)) {
         btn->setText(text);
     }
+}
+
+void drawPanel(DrawNode* node, const Vec2& origin, const Size& size,
+               const Color4F& fill, float cornerRadius,
+               const Color4F& stroke, float strokeWidth,
+               const Color4F& shadow, float shadowOffset) {
+    if (node == nullptr) {
+        return;
+    }
+    const float r = std::min(std::max(0.0f, cornerRadius),
+                             std::min(size.width, size.height) * 0.5f);
+
+    auto drawOne = [&](const Vec2& off, const Color4F& c,
+                       float border, const Color4F& borderColor) {
+        std::vector<Vec2> pts;
+        if (r <= 0.5f) {
+            pts.push_back(off);
+            pts.push_back(off + Vec2(size.width, 0.0f));
+            pts.push_back(off + Vec2(size.width, size.height));
+            pts.push_back(off + Vec2(0.0f, size.height));
+        } else {
+            roundedRectPoly(pts, off, size, r);
+        }
+        node->drawPolygon(pts.data(), static_cast<int>(pts.size()), c, border,
+                          borderColor);
+    };
+
+    // 投影先画（往右下偏），面板再盖上去 —— 露出来的那一圈就是「影子」。
+    if (shadow.a > 0.0f && shadowOffset != 0.0f) {
+        drawOne(Vec2(shadowOffset, -shadowOffset), shadow, 0.0f,
+                Color4F(0.0f, 0.0f, 0.0f, 0.0f));
+    }
+    drawOne(Vec2::ZERO, fill,
+            (strokeWidth > 0.0f && stroke.a > 0.0f) ? strokeWidth : 0.0f, stroke);
+}
+
+void drawTopPanel(DrawNode* node, const Vec2& origin, const Size& size,
+                  const Color4F& fill, float cornerRadius) {
+    if (node == nullptr) {
+        return;
+    }
+    const float r = std::min(std::max(0.0f, cornerRadius),
+                             std::min(size.width, size.height) * 0.5f);
+    std::vector<Vec2> pts;
+    if (r <= 0.5f) {
+        pts.push_back(origin);
+        pts.push_back(origin + Vec2(size.width, 0.0f));
+        pts.push_back(origin + Vec2(size.width, size.height));
+        pts.push_back(origin + Vec2(0.0f, size.height));
+    } else {
+        roundedRectTopPoly(pts, origin, size, r);
+    }
+    node->drawPolygon(pts.data(), static_cast<int>(pts.size()), fill, 0.0f,
+                      Color4F(0.0f, 0.0f, 0.0f, 0.0f));
 }
 
 std::string wrapText(const std::string& text, float maxUnits) {

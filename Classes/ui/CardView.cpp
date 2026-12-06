@@ -433,15 +433,18 @@ Node* create(const ht::CardDef& card, const Size& size, bool dim, int costOverri
     // 不染整张卡 —— 否则四档牌摊在手里会变成一片彩色噪点，反而看不清数值。
     const Color4F fill = dim ? Color4F(0.06f, 0.065f, 0.08f, 1.0f)
                              : Color4F(0.09f, 0.10f, 0.13f, 1.0f);
-    bg->drawSolidRect(Vec2(0.0f, 0.0f), Vec2(w, h), fill);
-    bg->drawRect(Vec2(0.0f, 0.0f), Vec2(w, h), stroke);
+
+    // 圆角卡体 + 右下投影。dim（打不出来）时投影也保留 —— 只是压暗，层次不塌。
+    UIKit::drawPanel(bg, Vec2(0.0f, 0.0f), Size(w, h), fill, 8.0f * s, stroke, 1.0f,
+                     Color4F(0.0f, 0.0f, 0.0f, 0.28f), 3.0f * s);
 
     // 顶部色带：一叠手牌里，颜色最先被认出来的就是这个位置。
+    // 只圆顶部两角，和卡体圆角咬合，底部保持直角贴在卡面上。
     const float bandH = std::max(3.0f, 5.0f * s);
     const Color4F band = dim
         ? Color4F(stroke.r, stroke.g, stroke.b, 1.0f)
         : Color4F(accent.r / 255.0f, accent.g / 255.0f, accent.b / 255.0f, 1.0f);
-    bg->drawSolidRect(Vec2(0.0f, h - bandH), Vec2(w, h), band);
+    UIKit::drawTopPanel(bg, Vec2(0.0f, h - bandH), Size(w, bandH), band, 8.0f * s);
 
     node->addChild(bg, 0);
 

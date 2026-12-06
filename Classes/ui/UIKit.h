@@ -17,6 +17,27 @@ cocos2d::Node* textButton(const std::string& text,
 // 改按钮上的文字。用于「开始新的深潜」→「确认放弃当前进度」这种二次确认。
 void setButtonText(cocos2d::Node* button, const std::string& text);
 
+// —— 圆角面板绘制（视觉地基）——
+//
+// 所有按钮、卡面、面板都从这里取圆角和投影，「手感」只在这里调一次。
+// origin 是面板左下角；cornerRadius 会被夹到 min(w,h)/2 以内。
+void drawPanel(cocos2d::DrawNode* node,
+               const cocos2d::Vec2& origin,
+               const cocos2d::Size& size,
+               const cocos2d::Color4F& fill,
+               float cornerRadius,
+               const cocos2d::Color4F& stroke = cocos2d::Color4F(0.0f, 0.0f, 0.0f, 0.0f),
+               float strokeWidth = 0.0f,
+               const cocos2d::Color4F& shadow = cocos2d::Color4F(0.0f, 0.0f, 0.0f, 0.0f),
+               float shadowOffset = 0.0f);
+
+// 只圆顶部两个角（卡面顶部色带、页眉用），底部保持直角。
+void drawTopPanel(cocos2d::DrawNode* node,
+                  const cocos2d::Vec2& origin,
+                  const cocos2d::Size& size,
+                  const cocos2d::Color4F& fill,
+                  float cornerRadius);
+
 // 把一段中英混排的文字折成几行，宽度按「一个汉字 = 1，一个西文单词 = 每字母 0.55」算。
 //
 // 为什么不用 Label::setDimensions 自动换行：
