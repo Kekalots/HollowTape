@@ -117,8 +117,8 @@ bool StartScene::init() {
     }
 
     // 联机入口。和单机是两条独立流程：联机不碰存档，所以和「有没有存档」无关，
-    // 放在两屏都有的固定位置。端口固定，加入方默认连本机（双开自测）；
-    // 局域网对战在加入前把 "127.0.0.1" 改成对方机器地址即可。
+    // 放在两屏都有的固定位置。加入方默认连本机（双开自测）；局域网对战在
+    // 运行目录放一个 host_ip.txt、第一行写房主 IP 即可（见 README「双人联机」）。
     auto* hostButton = UIKit::textButton("创建联机房间", Size(260.0f, 58.0f), []() {
         Director::getInstance()->replaceScene(
             CoopLobbyScene::createHostScene(CoopContext::kCoopPort));
@@ -128,7 +128,8 @@ bool StartScene::init() {
 
     auto* joinButton = UIKit::textButton("加入联机房间", Size(260.0f, 58.0f), []() {
         Director::getInstance()->replaceScene(
-            CoopLobbyScene::createJoinScene("127.0.0.1", CoopContext::kCoopPort));
+            CoopLobbyScene::createJoinScene(CoopContext::hostIpOverride("127.0.0.1"),
+                                            CoopContext::kCoopPort));
     });
     joinButton->setPosition(Vec2(center.x + 150.0f, center.y - 280.0f));
     addChild(joinButton);

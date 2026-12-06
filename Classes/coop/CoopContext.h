@@ -31,4 +31,8 @@ void startJoin(const std::string& ip, int port);
 // 断开并销毁会话。
 void shutdown();
 
+// 读取房主 IP 覆盖：从工作目录的 host_ip.txt 读第一行非空内容并返回；
+// 文件不存在或内容为空时返回 fallback。局域网联机时不改代码、改这个文件即可。
+std::string hostIpOverride(const std::string& fallback);
+
 }  // namespace CoopContext

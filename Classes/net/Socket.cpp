@@ -385,4 +385,34 @@ bool recvString(Socket& sock, std::string& out) {
     return true;
 }
 
+std::string getLocalIPv4() {
+    char hostname[256] = {0};
+    if (gethostname(hostname, sizeof(hostname)) != 0) {
+        return std::string();
+    }
+    addrinfo hints;
+    std::memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(hostname, nullptr, &hints, &res) != 0) {
+        return std::string();
+    }
+    std::string ip;
+    for (addrinfo* p = res; p != nullptr; p = p->ai_next) {
+        if (p->ai_family == AF_INET && p->ai_addr != nullptr) {
+            char buf[INET_ADDRSTRLEN] = {0};
+            const sockaddr_in* sin = reinterpret_cast<const sockaddr_in*>(p->ai_addr);
+            if (inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf)) != nullptr) {
+                ip = buf;
+                if (ip.compare(0, 4, "127.") != 0) {
+                    break;  // 优先返回局域网地址
+                }
+            }
+        }
+    }
+    freeaddrinfo(res);
+    return ip;
+}
+
 } // namespace net

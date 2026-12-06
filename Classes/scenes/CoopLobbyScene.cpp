@@ -2,6 +2,7 @@
 #include "scenes/BattleScene.h"
 #include "scenes/StartScene.h"
 #include "coop/CoopContext.h"
+#include "net/Socket.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
 
@@ -90,6 +91,17 @@ void CoopLobbyScene::buildUI() {
     _statusLabel = UIKit::label("", 24, Color3B(148, 200, 208));
     _statusLabel->setPosition(Vec2(center.x, center.y + 148.0f));
     addChild(_statusLabel);
+
+    // 房主把自己的局域网 IP 亮出来，对手照着写进 host_ip.txt 即可加入。
+    if (_isHost) {
+        std::string myIp = net::getLocalIPv4();
+        if (myIp.empty()) {
+            myIp = "未知（本机无可用网络）";
+        }
+        auto* ipLabel = UIKit::label("你的 IP　·　" + myIp, 22, Color3B(148, 200, 208));
+        ipLabel->setPosition(Vec2(center.x, center.y + 184.0f));
+        addChild(ipLabel);
+    }
 
     // 三选一。角色名从表里取，不在这里写死。
     const std::vector<const ht::CharacterInfo*>& chars = ht::playableCharacters();

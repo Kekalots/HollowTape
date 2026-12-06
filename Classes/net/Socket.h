@@ -68,4 +68,8 @@ bool sendString(Socket& sock, const std::string& text);
 // 便捷封装：收一条消息并当作字符串返回。空字符串 + 返回 false 表示断线。
 bool recvString(Socket& sock, std::string& out);
 
+// 返回本机第一个非回环 IPv4 地址（如 "192.168.1.20"）；找不到时返回空串。
+// 供「创建联机房间」大厅把本机 IP 显示给对手，方便局域网连接。
+std::string getLocalIPv4();
+
 } // namespace net

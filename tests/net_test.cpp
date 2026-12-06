@@ -91,6 +91,15 @@ int main() {
         check(!err.empty(), "connect refused sets err");
     }
 
+    // 本机 IP 探测：任何有网络栈的机器都应返回非空（至少 127.0.0.1）。
+    {
+        std::string ip = net::getLocalIPv4();
+        check(!ip.empty(), "getLocalIPv4 returns non-empty");
+        if (!ip.empty()) {
+            std::printf("  [INFO] local IPv4 = %s\n", ip.c_str());
+        }
+    }
+
     if (g_failures == 0) {
         std::printf("\nALL NET TESTS PASSED\n");
         return 0;
