@@ -229,11 +229,22 @@ bool MapScene::init() {
 
     std::vector<Vec2> points(count);
     std::vector<int> shownNodes;
+    // 名字标签的实际占位，按节点下标存。
+    //
+    // 原来是「固定 150 宽、从圆右边开始」的一个框，可名字长度差得远：
+    // 「商店」两个字和「沉降回廊·接驳站」差一倍，固定宽度要么漏掉后半截，
+    // 要么伸到隔壁那个节点头上。伸过去就会抢点击 —— 同层两个节点的距离
+    // 只有 240 上下，一个 150 宽的框很容易压到旁边。
+    std::vector<Rect> nameAreas(count);
+    // 只有本层真正画出来的节点才参与命中。points 的默认值是 (0,0)，
+    // 不挡住的话，点屏幕左下角那一片会命中一堆不存在的节点。
+    std::vector<char> shown(count, 0);
     for (int i = 0; i < count; ++i) {
         if (!floor.containsRow(nodes[i].row)) {
             continue;
         }
         shownNodes.push_back(i);
+        shown[i] = 1;
         points[i].set(center.x + nodes[i].x,
                       mapTopY - static_cast<float>(nodes[i].row - floor.firstRow) * kRowGap);
     }
@@ -331,6 +342,14 @@ bool MapScene::init() {
             nameLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
             nameLabel->setPosition(Vec2(points[i].x + kNodeRadius + 10.0f, points[i].y));
             addChild(nameLabel, 9);
+
+            // 按文字真实宽度记下可点区域，四周各留 6 / 3 像素的余量，
+            // 让「点在那句话上」这件事不必像素级精准。
+            const Size textSize = nameLabel->getContentSize();
+            nameAreas[i] = Rect(points[i].x + kNodeRadius + 4.0f,
+                                points[i].y - textSize.height * 0.5f - 3.0f,
+                                textSize.width + 12.0f,
+                                textSize.height + 6.0f);
         }
     }
 
@@ -378,22 +397,42 @@ bool MapScene::init() {
     // —— 交互 ——
     // options 按值捕获：命中测试在鼠标每移动一像素时都会跑一遍，
     // 在里面反复调 nextOptions() 等于每次移动都新建一个 vector。
-    auto hitTest = [points, shownNodes, options](const Vec2& world) -> int {
+    auto hitTest = [points, shownNodes, shown, options, nameAreas](const Vec2& world) -> int {
+        // 圆永远优先。点在圆上就是点这个节点，旁边那句名字不参与比较 ——
+        // 否则「站在 A 上、手指落在 A 的名字里」，会先被别的节点截走。
         for (int i : shownNodes) {
+            if (!shown[i]) {
+                continue;
+            }
             if (world.distance(points[i]) <= kNodeRadius + 10.0f) {
                 return i;
             }
-            // 可选节点旁边有名字，点名字也该算点到了 ——
-            // 玩家会自然地往那句话上点，而不是去够那个小圆。
-            if (std::find(options.begin(), options.end(), i) != options.end()) {
-                const Rect nameArea(points[i].x + kNodeRadius,
-                                    points[i].y - 15.0f, 150.0f, 30.0f);
-                if (nameArea.containsPoint(world)) {
-                    return i;
-                }
+        }
+
+        // 没点到任何圆，才看名字。可选节点旁边有名字，点名字也算点到了 ——
+        // 玩家会自然地往那句话上点，而不是去够那个小圆。
+        //
+        // 这里取「离指针最近」的那个，而不是遍历到的第一个：同层节点挨得近时，
+        // 两个名字框会挤在一起，按数组顺序取就会「点右边那句、进了左边那关」。
+        int best = -1;
+        float bestDist = 0.0f;
+        for (int i : shownNodes) {
+            if (!shown[i]) {
+                continue;
+            }
+            if (std::find(options.begin(), options.end(), i) == options.end()) {
+                continue;
+            }
+            if (!nameAreas[i].containsPoint(world)) {
+                continue;
+            }
+            const float d = world.distance(points[i]);
+            if (best < 0 || d < bestDist) {
+                best = i;
+                bestDist = d;
             }
         }
-        return -1;
+        return best;
     };
 
     auto* mouse = EventListenerMouse::create();

@@ -24,6 +24,23 @@ struct FoeView {
     cocos2d::Label* intentLabel = nullptr;
     cocos2d::Label* stateLabel = nullptr;
     cocos2d::Label* previewLabel = nullptr;
+    // 挨打时铺满整个框闪一下的那层。用 LayerColor 而不是 DrawNode：
+    // DrawNode 的顶点色是自己画的，Node::setOpacity / FadeTo 对它不起作用。
+    cocos2d::Node* flash = nullptr;
+};
+
+// 玩家自己的角色框。摆在左侧状态栏和敌人之间，比敌人框大一圈 ——
+// 「你在这头，它们在那头」这件事得有个实体，否则中间那块空地读起来是空的。
+struct PlayerView {
+    cocos2d::Node* root = nullptr;
+    cocos2d::DrawNode* frame = nullptr;
+    cocos2d::Sprite* portrait = nullptr;
+    cocos2d::Label* nameLabel = nullptr;
+    // 框上方那根长血条：一个 DrawNode 铺底槽和填充，一个 Label 叠数字。
+    cocos2d::DrawNode* bar = nullptr;
+    cocos2d::Label* hpText = nullptr;
+    // 掉血时整框泛红闪一下。
+    cocos2d::Node* flash = nullptr;
 };
 
 class BattleScene : public cocos2d::Scene {
@@ -40,6 +57,7 @@ public:
 private:
     void buildFrame();
     void buildFoes();
+    void buildPlayer();
     void buildRelics();
     void rebuildHand();
     void layoutHand();
@@ -47,6 +65,11 @@ private:
     void refreshStatus();
     void refreshFoes();
     void drawFoeFrame(FoeView& view, const ht::EnemyState& foe, bool targetable);
+    // 血条重画。血量变了才需要调，跟 refreshFoes 那种每帧都跑的不是一回事。
+    void refreshPlayerBar();
+    // 受击反馈：整框闪一下。delay 用来跟飘字对齐，多段伤害才不会齐闪。
+    void flashPlayer(float delay);
+    void flashFoe(int index, float delay);
 
     cocos2d::Node* createCardNode(const ht::CardDef& card, int index);
     void onCardClicked(int index);
@@ -86,7 +109,6 @@ private:
     cocos2d::Vec2 _origin;
     cocos2d::Vec2 _center;
 
-    cocos2d::Label* _hpLabel = nullptr;
     cocos2d::Label* _blockLabel = nullptr;
     cocos2d::Label* _energyLabel = nullptr;
     cocos2d::Label* _comboLabel = nullptr;
@@ -103,5 +125,6 @@ private:
     cocos2d::Label* _allyLabel = nullptr;
 
     std::vector<FoeView> _foeViews;
+    PlayerView _player;
     std::vector<cocos2d::Node*> _cardNodes;
 };
