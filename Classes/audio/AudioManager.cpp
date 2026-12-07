@@ -6,7 +6,7 @@
 
 namespace {
 
-using cocos2d::experimental::AudioEngine;
+using cocos2d::AudioEngine;
 
 const std::string kClick   = "audio/click.wav";
 const std::string kCard    = "audio/card.wav";

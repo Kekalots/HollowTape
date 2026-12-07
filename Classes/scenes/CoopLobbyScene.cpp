@@ -6,6 +6,7 @@
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
 
+#include "core/CharacterTable.h"
 #include "core/MapData.h"
 #include "core/RunState.h"
 
