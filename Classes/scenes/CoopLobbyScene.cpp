@@ -10,6 +10,7 @@
 #include "core/MapData.h"
 #include "core/RunState.h"
 
+#include <algorithm>
 #include <ctime>
 #include <new>
 
@@ -80,9 +81,7 @@ void CoopLobbyScene::buildUI() {
     const Vec2 center(origin.x + visible.width * 0.5f,
                       origin.y + visible.height * 0.5f);
 
-    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
-    bg->setContentSize(visible);
-    addChild(bg, -1);
+    UIKit::addBackdrop(this, origin, visible, UIKit::Backdrop::Street, 112);
 
     auto* title = UIKit::label(_isHost ? "创建联机房间" : "加入联机房间", 46,
                                Color3B(232, 236, 244));
@@ -111,11 +110,24 @@ void CoopLobbyScene::buildUI() {
     for (std::size_t i = 0; i < chars.size(); ++i) {
         Slot slot;
         slot.name = ht::characterName(chars[i]->id);
-        slot.root = UIKit::textButton(slot.name, Size(190.0f, 240.0f),
-                                      [this, i]() { selectCharacter(i); });
-        slot.root->setPosition(Vec2(startX + spacing * static_cast<float>(i),
-                                    center.y - 30.0f));
-        addChild(slot.root);
+        auto* button = UIKit::textButton("", Size(190.0f, 240.0f),
+                                         [this, i]() { selectCharacter(i); });
+        button->setPosition(Vec2(startX + spacing * static_cast<float>(i), center.y - 30.0f));
+        addChild(button);
+
+        const std::string path = "res/" + chars[i]->portrait + ".png";
+        if (FileUtils::getInstance()->isFileExist(path)) {
+            slot.portrait = Sprite::create(path);
+            if (slot.portrait != nullptr) {
+                const Size art = slot.portrait->getContentSize();
+                slot.portrait->setScale(std::min(164.0f / art.width, 178.0f / art.height));
+                slot.portrait->setPosition(Vec2(95.0f, 136.0f));
+                button->addChild(slot.portrait, 2);
+            }
+        }
+        slot.caption = UIKit::label(slot.name, 21, Theme::kTextPrimary);
+        slot.caption->setPosition(Vec2(95.0f, 27.0f));
+        button->addChild(slot.caption, 3);
         _slots.push_back(slot);
     }
 
@@ -123,15 +135,15 @@ void CoopLobbyScene::buildUI() {
     _peerLabel->setPosition(Vec2(center.x, center.y - 210.0f));
     addChild(_peerLabel);
 
-    _readyButton = UIKit::textButton("准备", Size(260.0f, 62.0f),
-                                     [this]() { onReadyClicked(); });
-    _readyButton->setPosition(Vec2(center.x, center.y - 292.0f));
+    _readyButton = UIKit::textButton("准备", Size(260.0f, 58.0f),
+                                     [this]() { onReadyClicked(); }, UIKit::ButtonStyle::Primary);
+    _readyButton->setPosition(Vec2(center.x - (_isHost ? 143.0f : 0.0f), origin.y + 69.0f));
     addChild(_readyButton);
 
     if (_isHost) {
-        _startButton = UIKit::textButton("开始战斗", Size(260.0f, 62.0f),
-                                         [this]() { onStartClicked(); });
-        _startButton->setPosition(Vec2(center.x, center.y - 380.0f));
+        _startButton = UIKit::textButton("开始战斗", Size(260.0f, 58.0f),
+                                         [this]() { onStartClicked(); }, UIKit::ButtonStyle::Primary);
+        _startButton->setPosition(Vec2(center.x + 143.0f, origin.y + 69.0f));
         _startButton->setVisible(false);
         addChild(_startButton);
     }
@@ -211,7 +223,12 @@ void CoopLobbyScene::selectCharacter(std::size_t slotIndex) {
 void CoopLobbyScene::redrawSlots() {
     for (std::size_t i = 0; i < _slots.size(); ++i) {
         const bool sel = (static_cast<int>(i) == _selected);
-        UIKit::setButtonText(_slots[i].root, sel ? "✓ " + _slots[i].name : _slots[i].name);
+        Slot& slot = _slots[i];
+        slot.caption->setString(sel ? slot.name + " · 已选" : slot.name);
+        slot.caption->setColor(sel ? Theme::kAccent : Theme::kTextPrimary);
+        if (slot.portrait != nullptr) {
+            slot.portrait->setOpacity(sel ? 255 : 205);
+        }
     }
 }
 

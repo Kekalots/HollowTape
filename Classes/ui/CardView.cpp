@@ -1,5 +1,6 @@
 #include "ui/CardView.h"
 #include "ui/UIKit.h"
+#include "ui/Theme.h"
 
 #include <algorithm>
 #include <cmath>
@@ -429,34 +430,32 @@ Node* create(const ht::CardDef& card, const Size& size, bool dim, int costOverri
 
     auto* bg = DrawNode::create();
 
-    // 卡底永远是同一块深灰。品质只靠「边框 + 顶部色带」表达，
-    // 不染整张卡 —— 否则四档牌摊在手里会变成一片彩色噪点，反而看不清数值。
-    const Color4F fill = dim ? Color4F(0.06f, 0.065f, 0.08f, 1.0f)
-                             : Color4F(0.09f, 0.10f, 0.13f, 1.0f);
-
-    // 圆角卡体 + 右下投影。dim（打不出来）时投影也保留 —— 只是压暗，层次不塌。
-    UIKit::drawPanel(bg, Vec2(0.0f, 0.0f), Size(w, h), fill, 8.0f * s, stroke, 1.0f,
-                     Color4F(0.0f, 0.0f, 0.0f, 0.28f), 3.0f * s);
-
-    // 顶部色带：一叠手牌里，颜色最先被认出来的就是这个位置。
-    // 只圆顶部两角，和卡体圆角咬合，底部保持直角贴在卡面上。
-    const float bandH = std::max(3.0f, 5.0f * s);
+    const Color4F fill = dim ? Color4F(0.068f, 0.081f, 0.09f, 1.0f)
+                             : Color4F(0.10f, 0.143f, 0.158f, 1.0f);
+    const Color4F clear(0.0f, 0.0f, 0.0f, 0.0f);
     const Color4F band = dim
         ? Color4F(stroke.r, stroke.g, stroke.b, 1.0f)
-        : Color4F(accent.r / 255.0f, accent.g / 255.0f, accent.b / 255.0f, 1.0f);
-    UIKit::drawTopPanel(bg, Vec2(0.0f, h - bandH), Size(w, bandH), band, 8.0f * s);
+        : Color4F(accent);
+    UIKit::drawCutPanel(bg, Vec2(3.0f * s, -3.0f * s), size, Theme::kShadow, clear, 13.0f * s);
+    UIKit::drawCutPanel(bg, Vec2::ZERO, size, fill, stroke, 13.0f * s);
+    bg->drawSolidRect(Vec2(10.0f * s, h - 5.0f * s),
+                      Vec2(w - 18.0f * s, h - 2.0f * s), band);
+    UIKit::drawCutPanel(bg, Vec2(9.0f * s, h - 43.0f * s), Size(31.0f * s, 31.0f * s),
+                       band, clear, 6.0f * s);
+    bg->drawSegment(Vec2(11.0f * s, h - 70.0f * s), Vec2(w - 11.0f * s, h - 70.0f * s),
+                    0.65f, stroke);
+    bg->drawSegment(Vec2(11.0f * s, 27.0f * s), Vec2(w - 11.0f * s, 27.0f * s),
+                    0.65f, stroke);
 
     node->addChild(bg, 0);
 
     // 升级牌的名字走金色。这不是装饰：手牌里一叠同名卡，+号在右上角很容易漏看，
     // 名字变色能让人一眼数出「我有几张已经锻过」。
-    const Color3B nameColor = dim ? Color3B(108, 116, 128)
+    const Color3B nameColor = dim ? Color3B(148, 161, 166)
                                   : (card.upgraded ? upgradedColor()
-                                                   : Color3B(230, 238, 248));
-    const Color3B bodyColor = dim ? Color3B(90, 96, 106) : Color3B(158, 172, 190);
-    const Color3B costColor = dim ? Color3B(96, 104, 116)
-                                  : (shownCost == 0 ? Color3B(140, 214, 180)
-                                                    : Color3B(130, 226, 246));
+                                                   : Theme::kTextPrimary);
+    const Color3B bodyColor = dim ? Color3B(137, 153, 159) : Theme::kTextSecondary;
+    const Color3B costColor = dim ? Theme::kTextSecondary : Theme::kInk;
 
     // 费用和牌名分两行。原来两者共用顶部一行、牌名居中 ——
     // 四字牌名（电弧横斩）在 160 宽的卡面上会直接压在费用数字上，
@@ -468,16 +467,28 @@ Node* create(const ht::CardDef& card, const Size& size, bool dim, int costOverri
     const std::string costText = (shownCost == ht::kCostX)
         ? std::string("X")
         : StringUtils::format("%d", shownCost);
-    auto* cost = UIKit::label(costText, fontAt(26.0f, s), costColor);
-    cost->setPosition(Vec2(24.0f * s, h - 26.0f * s));
+    auto* cost = UIKit::label(costText, fontAt(23.0f, s), costColor);
+    cost->setPosition(Vec2(24.5f * s, h - 27.5f * s));
     node->addChild(cost, 2);
 
     auto* nameLabel = UIKit::label(card.name, fontAt(20.0f, s), nameColor);
     nameLabel->setPosition(Vec2(w * 0.5f, h - 56.0f * s));
+    const float nameWidth = nameLabel->getContentSize().width;
+    if (nameWidth > w - 19.0f * s) {
+        nameLabel->setScale((w - 19.0f * s) / nameWidth);
+    }
     node->addChild(nameLabel, 2);
 
     auto* body = UIKit::label(describe(card), fontAt(16.0f, s), bodyColor);
-    body->setPosition(Vec2(w * 0.5f, h * 0.38f));
+    const float bodyTop = h - 75.0f * s;
+    const float bodyBottom = 31.0f * s;
+    body->setPosition(Vec2(w * 0.5f, (bodyTop + bodyBottom) * 0.5f));
+    const Size text = body->getContentSize();
+    if (text.width > 0.0f && text.height > 0.0f) {
+        const float fit = std::min((w - 18.0f * s) / text.width,
+                                   std::max(1.0f, bodyTop - bodyBottom) / text.height);
+        body->setScale(std::min(1.0f, fit));
+    }
     node->addChild(body, 2);
 
     // 底部一行两件东西：左边「要不要选目标」，右边品质字母。

@@ -32,10 +32,10 @@ const float kRowGap = 52.0f;
 const float kNodeRadius = 20.0f;
 const int kGlyphSize = 20;
 
-const Color4F kLockFill(0.06f, 0.06f, 0.08f, 1.0f);
-const Color4F kLockStroke(0.14f, 0.16f, 0.19f, 1.0f);
-const Color3B kLockText(72, 78, 90);
-const Color3B kDoneText(104, 136, 128);
+const Color4F kLockFill(0.08f, 0.10f, 0.11f, 1.0f);
+const Color4F kLockStroke(0.29f, 0.34f, 0.36f, 1.0f);
+const Color3B kLockText(136, 152, 154);
+const Color3B kDoneText(165, 186, 177);
 
 // 六种节点六种颜色。这套配色从上一版沿用下来，只多了首领那一档 ——
 // 红而不是金：金色已经是精英的语义，首领要比精英更「不能不去」。
@@ -98,9 +98,7 @@ bool MapScene::init() {
     const float top = origin.y + visible.height;
     const float right = origin.x + visible.width;
 
-    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
-    bg->setContentSize(visible);
-    addChild(bg, -1);
+    UIKit::addBackdrop(this, origin, visible, UIKit::Backdrop::Depths, 184);
 
     if (!RunContext::hasRun()) {
         auto* tip = UIKit::label("没有进行中的深潜", 32, Color3B(180, 150, 150));
@@ -136,6 +134,26 @@ bool MapScene::init() {
     // 这一行承担了原本散在地图上的所有文字信息。地图区因此可以干干净净地
     // 只放圆点和线，横排三个节点也不会互相压住。
     const float barY = top - 44.0f;
+
+    const Color4F tray(0.036f, 0.047f, 0.054f, 0.90f);
+    const Color4F grid(0.22f, 0.28f, 0.29f, 0.46f);
+    auto* board = DrawNode::create();
+    UIKit::drawCutPanel(board, Vec2(origin.x + 20.0f, barY - 32.0f),
+                        Size(visible.width - 40.0f, 64.0f), tray, Theme::kPanelStroke);
+    const Vec2 routeOrigin(origin.x + 91.0f, origin.y + 88.0f);
+    const Size routeSize(visible.width - 182.0f, visible.height - 224.0f);
+    UIKit::drawCutPanel(board, routeOrigin, routeSize, tray, Theme::kPanelStroke, 24.0f);
+    for (float x = 44.0f; x < routeSize.width - 22.0f; x += 45.0f) {
+        board->drawSegment(routeOrigin + Vec2(x, 22.0f),
+                           routeOrigin + Vec2(x, routeSize.height - 22.0f), 0.4f, grid);
+    }
+    for (float y = 37.0f; y < routeSize.height - 22.0f; y += 45.0f) {
+        board->drawSegment(routeOrigin + Vec2(22.0f, y),
+                           routeOrigin + Vec2(routeSize.width - 22.0f, y), 0.4f, grid);
+    }
+    UIKit::drawCutPanel(board, Vec2(origin.x + 91.0f, origin.y + 16.0f),
+                        Size(routeSize.width, 52.0f), tray, Theme::kPanelStroke);
+    addChild(board, 0);
 
     auto* leaveButton = UIKit::textButton("暂离", Size(104.0f, 48.0f), []() {
         RunContext::saveRun();
@@ -193,7 +211,7 @@ bool MapScene::init() {
     // 拿总数当分母会让玩家以为地图永远打不完。
     auto* progressLabel = UIKit::label(
         StringUtils::format("已走 %d 关", run.stepsTaken()), 16,
-        Color3B(86, 96, 112));
+        Theme::kTextSecondary);
     progressLabel->setAnchorPoint(Vec2(1.0f, 0.5f));
     progressLabel->setPosition(Vec2(right - 56.0f, barY - 15.0f));
     addChild(progressLabel, 10);
@@ -201,8 +219,8 @@ bool MapScene::init() {
     auto* floorLabel = UIKit::label(
         StringUtils::format("第 %d / %d 层　·　%s",
                             floorIndex + 1, ht::kMapFloorCount, floor.name),
-        30, Color3B(200, 216, 230));
-    floorLabel->setPosition(Vec2(center.x, top - 125.0f));
+        31, Theme::kAccent);
+    floorLabel->setPosition(Vec2(center.x, top - 108.0f));
     addChild(floorLabel, 10);
 
     // —— 地图坐标 ——
@@ -242,14 +260,14 @@ bool MapScene::init() {
             }
             const bool edgeOpen = (!thisEdgeWalked && i == lastNode && isOpen(j));
 
-            Color4F color = Color4F(0.11f, 0.13f, 0.16f, 1.0f);
-            float width = 1.5f;
+            Color4F color = Color4F(0.29f, 0.34f, 0.35f, 1.0f);
+            float width = 1.0f;
             if (thisEdgeWalked) {
                 color = Color4F(0.28f, 0.62f, 0.66f, 1.0f);
                 width = 2.4f;
             } else if (edgeOpen) {
-                color = Color4F(0.22f, 0.42f, 0.48f, 1.0f);
-                width = 2.0f;
+                color = Theme::kPrimaryFill;
+                width = 2.5f;
             }
 
             links->drawSegment(trimEdge(points[i], points[j], kNodeRadius),
@@ -270,9 +288,9 @@ bool MapScene::init() {
         Color3B glyphColor = kLockText;
 
         if (open) {
-            fill = Color4F(accent.r * 0.26f, accent.g * 0.26f, accent.b * 0.26f, 1.0f);
-            stroke = accent;
-            glyphColor = toColor3B(accent);
+            fill = accent;
+            stroke = Theme::kPrimaryFill;
+            glyphColor = Theme::kInk;
         } else if (done) {
             fill = Color4F(accent.r * 0.10f, accent.g * 0.10f, accent.b * 0.10f, 1.0f);
             stroke = Color4F(accent.r * 0.42f, accent.g * 0.42f, accent.b * 0.42f, 1.0f);
@@ -295,7 +313,8 @@ bool MapScene::init() {
         addChild(glyph, open ? 9 : 7);
 
         if (open) {
-            const Color4F glowColor(accent.r, accent.g, accent.b, 0.80f);
+            const Color4F glowColor(Theme::kPrimaryFill.r, Theme::kPrimaryFill.g,
+                                    Theme::kPrimaryFill.b, 0.82f);
             auto* pulse = DrawNode::create();
             pulse->setPosition(points[i]);
             pulse->drawCircle(Vec2::ZERO, kNodeRadius + 8.0f, 0.0f, 48, false, glowColor);

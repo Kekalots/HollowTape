@@ -64,9 +64,10 @@ class TextButton : public Node {
 public:
     static TextButton* create(const std::string& text,
                               const Size& size,
-                              const std::function<void()>& onClick) {
+                              const std::function<void()>& onClick,
+                              UIKit::ButtonStyle style) {
         TextButton* ret = new (std::nothrow) TextButton();
-        if (ret && ret->initButton(text, size, onClick)) {
+        if (ret && ret->initButton(text, size, onClick, style)) {
             ret->autorelease();
             return ret;
         }
@@ -77,18 +78,23 @@ public:
     void setText(const std::string& text) {
         if (_label) {
             _label->setString(text);
+            const float width = _label->getContentSize().width;
+            const float available = std::max(1.0f, _size.width - 28.0f);
+            _label->setScale(width > available ? available / width : 1.0f);
         }
     }
 
     bool initButton(const std::string& text,
                     const Size& size,
-                    const std::function<void()>& onClick) {
+                    const std::function<void()>& onClick,
+                    UIKit::ButtonStyle style) {
         if (!Node::init()) {
             return false;
         }
 
         _size = size;
         _onClick = onClick;
+        _style = style;
 
         setContentSize(size);
         setAnchorPoint(Vec2(0.5f, 0.5f));
@@ -96,9 +102,10 @@ public:
         _bg = DrawNode::create();
         addChild(_bg, 0);
 
-        _label = Label::createWithSystemFont(text, kFontName, 26);
+        _label = UIKit::label(text, style == UIKit::ButtonStyle::Primary ? 26 : 21);
         _label->setPosition(Vec2(size.width * 0.5f, size.height * 0.5f));
         addChild(_label, 1);
+        setText(text);
 
         redraw(false);
 
@@ -130,40 +137,82 @@ public:
         Director::getInstance()->getEventDispatcher()
             ->addEventListenerWithSceneGraphPriority(listener, this);
 
+        auto* mouse = EventListenerMouse::create();
+        mouse->onMouseMove = [this](Event* event) {
+            const bool hovered = hitTest(UIKit::mouseWorldPos(static_cast<EventMouse*>(event)));
+            if (hovered != _hovered) {
+                _hovered = hovered;
+                redraw(_pressed);
+            }
+        };
+        Director::getInstance()->getEventDispatcher()
+            ->addEventListenerWithSceneGraphPriority(mouse, this);
+
         return true;
     }
 
 private:
     bool hitTest(const Vec2& worldPos) const {
+        for (const Node* node = this; node != nullptr; node = node->getParent()) {
+            if (!node->isVisible()) {
+                return false;
+            }
+        }
         const Vec2 local = convertToNodeSpace(worldPos);
         return Rect(0.0f, 0.0f, _size.width, _size.height).containsPoint(local);
     }
 
     void redraw(bool pressed) {
+        _pressed = pressed;
         _bg->clear();
 
-        const Color4F fill = pressed ? Theme::kButtonFillPressed : Theme::kButtonFill;
-        const Color4F stroke = pressed ? Theme::kButtonStrokePressed : Theme::kButtonStroke;
-
-        // 圆角 + 右下投影：按钮从「一块平色」变成「浮起来的一块」。
-        UIKit::drawPanel(_bg, Vec2::ZERO, _size, fill, 9.0f, stroke, 1.5f,
-                         Theme::kShadow, 2.0f);
-
-        if (_label) {
-            _label->setColor(pressed ? Color3B(255, 255, 255)
-                                     : Theme::kTextButton);
-        }
+        const bool primary = _style == UIKit::ButtonStyle::Primary;
+        const bool active = _hovered || pressed;
+        const Color4F fill = primary ? (active ? Theme::kPrimaryHover : Theme::kPrimaryFill)
+            : (active ? Theme::kButtonFillPressed : Theme::kButtonFill);
+        const Color4F edge = (primary || active) ? Theme::kPrimaryFill : Theme::kButtonStroke;
+        const Color4F clear(0.0f, 0.0f, 0.0f, 0.0f);
+        UIKit::drawCutPanel(_bg, Vec2(3.0f, -3.0f), _size, Theme::kShadow, clear);
+        UIKit::drawCutPanel(_bg, Vec2::ZERO, _size, fill, edge);
+        _bg->drawSolidRect(Vec2(10.0f, 12.0f), Vec2(13.0f, _size.height - 12.0f),
+                           primary ? Color4F(Theme::kInk) : edge);
+        _label->setColor(primary ? Theme::kInk : Theme::kTextButton);
     }
 
     Size _size;
     DrawNode* _bg = nullptr;
     Label* _label = nullptr;
+    UIKit::ButtonStyle _style = UIKit::ButtonStyle::Secondary;
+    bool _hovered = false;
+    bool _pressed = false;
     std::function<void()> _onClick;
 };
 
 }
 
 namespace UIKit {
+
+void addBackdrop(Node* scene, const Vec2& origin, const Size& size,
+                 Backdrop backdrop, unsigned char opacity) {
+    auto* base = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
+    base->setPosition(origin);
+    base->setContentSize(size);
+    scene->addChild(base, -100);
+
+    const char* path = backdrop == Backdrop::Street
+        ? "ui/street-tapes.png" : "ui/transit-depths.png";
+    if (!FileUtils::getInstance()->isFileExist(path)) {
+        return;
+    }
+    auto* art = Sprite::create(path);
+    if (art != nullptr) {
+        const Size image = art->getContentSize();
+        art->setScale(std::max(size.width / image.width, size.height / image.height));
+        art->setOpacity(opacity);
+        art->setPosition(origin + Vec2(size.width * 0.5f, size.height * 0.5f));
+        scene->addChild(art, -99);
+    }
+}
 
 Label* label(const std::string& text, int fontSize, const Color3B& color) {
     Label* l = Label::createWithSystemFont(text, kFontName, static_cast<float>(fontSize));
@@ -175,14 +224,28 @@ Label* label(const std::string& text, int fontSize, const Color3B& color) {
 
 Node* textButton(const std::string& text,
                  const Size& size,
-                 const std::function<void()>& onClick) {
-    return TextButton::create(text, size, onClick);
+                 const std::function<void()>& onClick,
+                 ButtonStyle style) {
+    return TextButton::create(text, size, onClick, style);
 }
 
 void setButtonText(Node* button, const std::string& text) {
     if (auto* btn = dynamic_cast<TextButton*>(button)) {
         btn->setText(text);
     }
+}
+
+void drawCutPanel(DrawNode* node, const Vec2& origin, const Size& size,
+                  const Color4F& fill, const Color4F& stroke, float cut) {
+    const float w = size.width;
+    const float h = size.height;
+    cut = std::min(cut, std::min(w, h) * 0.45f);
+    const Vec2 points[] = {
+        origin + Vec2(cut, 0.0f), origin + Vec2(w, 0.0f),
+        origin + Vec2(w, h - cut), origin + Vec2(w - cut, h),
+        origin + Vec2(0.0f, h), origin + Vec2(0.0f, cut),
+    };
+    node->drawPolygon(points, 6, fill, stroke.a > 0.0f ? 1.0f : 0.0f, stroke);
 }
 
 void drawPanel(DrawNode* node, const Vec2& origin, const Size& size,

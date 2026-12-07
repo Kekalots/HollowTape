@@ -121,9 +121,7 @@ bool ShopScene::init() {
     _bandServiceY = baseY + kYService;
     _bandRelicY = baseY + kYRelic;
 
-    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
-    bg->setContentSize(visible);
-    addChild(bg, -1);
+    UIKit::addBackdrop(this, origin, visible, UIKit::Backdrop::Street, 94);
 
     if (!RunContext::hasRun() ||
         _nodeIndex < 0 ||

@@ -29,15 +29,15 @@ const float kCardSpacing = 148.0f;
 const float kHandY = 118.0f;
 
 const float kFoeWidth = 168.0f;
-const float kFoeHeight = 160.0f;
+const float kFoeHeight = 218.0f;
 const float kFoeSpacing = 196.0f;
-const float kFoeY = 452.0f;
+const float kFoeY = 444.0f;
 
-const Color4F kFoeFillAlive(0.10f, 0.09f, 0.11f, 1.0f);
+const Color4F kFoeFillAlive(0.09f, 0.12f, 0.14f, 0.98f);
 const Color4F kFoeFillDead(0.06f, 0.06f, 0.07f, 1.0f);
-const Color4F kFoeBorderAlive(0.42f, 0.26f, 0.28f, 1.0f);
+const Color4F kFoeBorderAlive(0.38f, 0.43f, 0.46f, 1.0f);
 const Color4F kFoeBorderDead(0.17f, 0.17f, 0.19f, 1.0f);
-const Color4F kFoeBorderTarget(0.38f, 0.86f, 0.96f, 1.0f);
+const Color4F kFoeBorderTarget(0.82f, 0.94f, 0.31f, 1.0f);
 const Color4F kFoeBorderStun(0.62f, 0.48f, 0.86f, 1.0f);
 
 }
@@ -187,11 +187,24 @@ void BattleScene::update(float dt) {
 }
 
 void BattleScene::buildFrame() {
-    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
-    bg->setContentSize(_visible);
-    addChild(bg, -10);
+    UIKit::addBackdrop(this, _origin, _visible, UIKit::Backdrop::Depths, 214);
 
     const float top = _origin.y + _visible.height;
+    const float right = _origin.x + _visible.width;
+
+    auto* hud = DrawNode::create();
+    const Color4F tray(0.042f, 0.06f, 0.071f, 0.93f);
+    UIKit::drawCutPanel(hud, Vec2(_origin.x + 24.0f, top - 78.0f),
+                        Size(_visible.width - 48.0f, 64.0f), tray, Theme::kPanelStroke);
+    UIKit::drawCutPanel(hud, Vec2(_origin.x + 34.0f, _origin.y + 345.0f),
+                        Size(238.0f, 263.0f), tray, Theme::kPanelStroke, 20.0f);
+    UIKit::drawCutPanel(hud, Vec2(_origin.x + 24.0f, _origin.y + 12.0f),
+                        Size(_visible.width - 48.0f, 218.0f), tray, Theme::kPanelStroke, 20.0f);
+    hud->drawSegment(Vec2(right - 243.0f, _origin.y + 31.0f),
+                     Vec2(right - 243.0f, _origin.y + 211.0f), 1.0f, Theme::kPanelStroke);
+    hud->drawSolidRect(Vec2(_origin.x + 59.0f, _origin.y + 593.0f),
+                       Vec2(_origin.x + 115.0f, _origin.y + 596.0f), Theme::kPrimaryFill);
+    addChild(hud, 0);
 
     _retreatButton = UIKit::textButton("撤离", Size(110.0f, 50.0f), [this]() {
         onRetreatClicked();
@@ -201,12 +214,12 @@ void BattleScene::buildFrame() {
 
     auto* nodeLabel = UIKit::label(
         StringUtils::format("%s　·　深度 %d", _nodeName.c_str(), _depth), 26,
-        Color3B(118, 136, 158));
+        Theme::kTextPrimary);
     nodeLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
     nodeLabel->setPosition(Vec2(_origin.x + 176.0f, top - 46.0f));
     addChild(nodeLabel, 5);
 
-    _turnLabel = UIKit::label("", 22, Color3B(120, 132, 150));
+    _turnLabel = UIKit::label("", 22, Theme::kAccent);
     _turnLabel->setPosition(Vec2(_center.x + 250.0f, top - 46.0f));
     addChild(_turnLabel, 5);
 
@@ -227,14 +240,13 @@ void BattleScene::buildFrame() {
     _blockLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 528.0f));
     addChild(_blockLabel, 5);
 
-    _energyLabel = UIKit::label("", 24, Color3B(226, 198, 128));
+    _energyLabel = UIKit::label("", 24, Theme::kAccent);
     _energyLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
     _energyLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 486.0f));
     addChild(_energyLabel, 5);
 
-    _pileLabel = UIKit::label("", 20, Color3B(104, 116, 132));
-    _pileLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
-    _pileLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 40.0f));
+    _pileLabel = UIKit::label("", 16, Theme::kTextSecondary);
+    _pileLabel->setPosition(Vec2(right - 132.0f, _origin.y + 55.0f));
     addChild(_pileLabel, 5);
 
     // 连击叠层。排在遗物栏下面：它是遗物给的效果，读起来是「这件东西现在到几层了」。
@@ -259,16 +271,18 @@ void BattleScene::buildFrame() {
 
     auto* endTurn = UIKit::textButton("结束回合", Size(178.0f, 62.0f), [this]() {
         onEndTurn();
-    });
-    endTurn->setPosition(Vec2(_origin.x + _visible.width - 132.0f, kHandY));
+    }, UIKit::ButtonStyle::Primary);
+    endTurn->setPosition(Vec2(right - 132.0f, _origin.y + kHandY));
     addChild(endTurn, 20);
 
     _resultLabel = UIKit::label("", 54, Color3B(240, 240, 240));
+    _resultLabel->enableOutline(Color4B(6, 9, 12, 245), 4);
     _resultLabel->setPosition(Vec2(_center.x, _origin.y + 320.0f));
     _resultLabel->setVisible(false);
     addChild(_resultLabel, 200);
 
     _resultSubLabel = UIKit::label("", 22, Color3B(150, 150, 150));
+    _resultSubLabel->enableOutline(Color4B(6, 9, 12, 245), 2);
     _resultSubLabel->setPosition(Vec2(_center.x, _origin.y + 264.0f));
     _resultSubLabel->setVisible(false);
     addChild(_resultSubLabel, 200);
@@ -330,6 +344,9 @@ void BattleScene::buildFoes() {
     // 视觉上读起来就是「你在这头，它们在那头」。
     const float centerX = _center.x + 170.0f;
     const float startX = centerX - (count - 1) * kFoeSpacing * 0.5f;
+    const char* atlasPath = "ui/ethereal-atlas.png";
+    auto* atlas = FileUtils::getInstance()->isFileExist(atlasPath)
+        ? Director::getInstance()->getTextureCache()->addImage(atlasPath) : nullptr;
 
     for (int i = 0; i < count; ++i) {
         FoeView view;
@@ -337,31 +354,46 @@ void BattleScene::buildFoes() {
         view.root = Node::create();
         view.root->setContentSize(Size(kFoeWidth, kFoeHeight));
         view.root->setAnchorPoint(Vec2(0.5f, 0.5f));
-        view.root->setPosition(Vec2(startX + i * kFoeSpacing, kFoeY));
+        view.root->setPosition(Vec2(startX + i * kFoeSpacing, _origin.y + kFoeY));
         addChild(view.root, 5);
 
         view.frame = DrawNode::create();
         view.root->addChild(view.frame, 0);
 
-        view.intentLabel = UIKit::label("", 22, Color3B(232, 186, 120));
-        view.intentLabel->setPosition(Vec2(kFoeWidth * 0.5f, 178.0f));
+        if (atlas != nullptr) {
+            const Size cell = atlas->getContentSize() * 0.5f;
+            const auto& foe = foes[i];
+            int tile = foe.guard > 0 ? 1 : 0;
+            if (foe.staggerThreshold >= ht::kStaggerBarBoss) {
+                tile = 3;
+            } else if (foe.staggerThreshold >= ht::kStaggerBarElite) {
+                tile = 2;
+            }
+            view.portrait = Sprite::createWithTexture(atlas,
+                Rect(cell.width * (tile % 2), cell.height * (tile / 2), cell.width, cell.height));
+            view.portrait->setScale(108.0f / std::max(cell.width, cell.height));
+            view.portrait->setPosition(Vec2(kFoeWidth * 0.5f, 174.0f));
+            view.root->addChild(view.portrait, 1);
+        }
+
+        view.intentLabel = UIKit::label("", 20, Color3B(255, 189, 112));
+        view.intentLabel->setPosition(Vec2(kFoeWidth * 0.5f, 236.0f));
         view.root->addChild(view.intentLabel, 2);
 
-        view.nameLabel = UIKit::label("", 23, Color3B(228, 208, 212));
-        view.nameLabel->setPosition(Vec2(kFoeWidth * 0.5f, 134.0f));
+        view.nameLabel = UIKit::label("", 21, Theme::kTextPrimary);
+        view.nameLabel->setPosition(Vec2(kFoeWidth * 0.5f, 114.0f));
         view.root->addChild(view.nameLabel, 2);
 
         view.hpLabel = UIKit::label("", 20, Color3B(210, 160, 160));
-        view.hpLabel->setPosition(Vec2(kFoeWidth * 0.5f, 108.0f));
+        view.hpLabel->setPosition(Vec2(kFoeWidth * 0.5f, 89.0f));
         view.root->addChild(view.hpLabel, 2);
 
         view.stateLabel = UIKit::label("", 18, Color3B(196, 176, 132));
-        // 60 而不是 66：失衡条画在 76~82，状态行再往上顶就会压到条上。
-        view.stateLabel->setPosition(Vec2(kFoeWidth * 0.5f, 58.0f));
+        view.stateLabel->setPosition(Vec2(kFoeWidth * 0.5f, 43.0f));
         view.root->addChild(view.stateLabel, 2);
 
         view.previewLabel = UIKit::label("", 20, Color3B(238, 120, 120));
-        view.previewLabel->setPosition(Vec2(kFoeWidth * 0.5f, 36.0f));
+        view.previewLabel->setPosition(Vec2(kFoeWidth * 0.5f, 19.0f));
         view.previewLabel->setVisible(false);
         view.root->addChild(view.previewLabel, 3);
 
@@ -406,16 +438,16 @@ Node* BattleScene::createCardNode(const ht::CardDef& card, int index) {
     auto* listener = EventListenerTouchOneByOne::create();
     listener->setSwallowTouches(true);
 
-    listener->onTouchBegan = [node](Touch* touch, Event*) {
+    listener->onTouchBegan = [this, node](Touch* touch, Event*) {
         const Vec2 local = node->convertToNodeSpace(touch->getLocation());
         if (!Rect(0.0f, 0.0f, kCardWidth, kCardHeight).containsPoint(local)) {
             return false;
         }
-        node->setScale(1.03f);
+        node->setScale(_handScale * 1.03f);
         return true;
     };
     listener->onTouchEnded = [this, node, index](Touch* touch, Event*) {
-        node->setScale(1.0f);
+        node->setScale(_handScale);
         const Vec2 local = node->convertToNodeSpace(touch->getLocation());
         if (Rect(0.0f, 0.0f, kCardWidth, kCardHeight).containsPoint(local)) {
             onCardClicked(index);
@@ -426,8 +458,8 @@ Node* BattleScene::createCardNode(const ht::CardDef& card, int index) {
             applyTargetingVisuals();
         }
     };
-    listener->onTouchCancelled = [node](Touch*, Event*) {
-        node->setScale(1.0f);
+    listener->onTouchCancelled = [this](Touch*, Event*) {
+        applyTargetingVisuals();
     };
 
     Director::getInstance()->getEventDispatcher()
@@ -459,11 +491,15 @@ void BattleScene::layoutHand() {
         return;
     }
 
-    const float total = (count - 1) * kCardSpacing;
-    const float startX = _center.x - total * 0.5f;
+    const float left = _origin.x + 44.0f;
+    const float right = _origin.x + _visible.width - 258.0f;
+    const float needed = kCardWidth + (count - 1) * kCardSpacing;
+    _handScale = std::min(1.0f, (right - left) / needed);
+    const float spacing = kCardSpacing * _handScale;
+    const float startX = (left + right - (count - 1) * spacing) * 0.5f;
 
     for (int i = 0; i < count; ++i) {
-        _cardNodes[i]->setPosition(Vec2(startX + i * kCardSpacing, kHandY));
+        _cardNodes[i]->setPosition(Vec2(startX + i * spacing, _origin.y + kHandY));
     }
 
     applyTargetingVisuals();
@@ -473,8 +509,8 @@ void BattleScene::applyTargetingVisuals() {
     for (int i = 0; i < static_cast<int>(_cardNodes.size()); ++i) {
         Node* node = _cardNodes[i];
         const bool picked = (i == _pendingCard);
-        node->setPositionY(kHandY + (picked ? 34.0f : 0.0f));
-        node->setScale(picked ? 1.06f : 1.0f);
+        node->setPositionY(_origin.y + kHandY + (picked ? 34.0f : 0.0f));
+        node->setScale(_handScale * (picked ? 1.06f : 1.0f));
         node->setLocalZOrder(picked ? 12 : 10);
     }
 }
@@ -541,15 +577,17 @@ void BattleScene::drawFoeFrame(FoeView& view, const ht::EnemyState& foe, bool ta
         border = kFoeBorderStun;
     }
 
-    // 敌人框改圆角卡体 + 右下投影。HP/资源条保持直角，贴在圆角框里即可。
-    UIKit::drawPanel(view.frame, Vec2(0.0f, 0.0f), Size(kFoeWidth, kFoeHeight), fill,
-                     12.0f, border, 1.5f, Color4F(0.0f, 0.0f, 0.0f, 0.28f), 2.5f);
+    UIKit::drawCutPanel(view.frame, Vec2::ZERO, Size(kFoeWidth, kFoeHeight), fill, border);
+    if (foe.alive) {
+        UIKit::drawCutPanel(view.frame, Vec2(25.0f, 221.0f), Size(kFoeWidth - 50.0f, 30.0f),
+                            Color4F(0.05f, 0.07f, 0.083f, 0.97f), border, 8.0f);
+    }
 
     // HP 条：宽度固定，长度按比例，永远在同一位置，方便一眼扫过三个敌人比较。
     const float barL = 18.0f;
     const float barR = kFoeWidth - 18.0f;
-    const float barB = 86.0f;
-    const float barT = 96.0f;
+    const float barB = 67.0f;
+    const float barT = 77.0f;
 
     view.frame->drawSolidRect(Vec2(barL, barB), Vec2(barR, barT),
                               Color4F(0.05f, 0.05f, 0.06f, 1.0f));
@@ -569,8 +607,8 @@ void BattleScene::drawFoeFrame(FoeView& view, const ht::EnemyState& foe, bool ta
     //
     // 连击流派连底槽都不画。它的段数是玩家侧的即时结算，不在敌人身上累积任何东西；
     // 留一条永远空的凹槽比不画更糟 —— 玩家会一直盯着它等它动，以为是没做完。
-    const float stB = 76.0f;
-    const float stT = 82.0f;
+    const float stB = 56.0f;
+    const float stT = 62.0f;
     const bool showResourceBar = (_battle->focus(_myIndex) != ht::Keyword::Combo);
     if (showResourceBar) {
         view.frame->drawSolidRect(Vec2(barL, stB), Vec2(barR, stT),
@@ -623,8 +661,12 @@ void BattleScene::refreshFoes() {
         view.nameLabel->setString(foe.name);
         view.hpLabel->setString(StringUtils::format("%d / %d", foe.hp, foe.maxHp));
         view.intentLabel->setString(ht::intentText(foe));
-        view.intentLabel->setColor(foe.isStunned() ? Color3B(186, 156, 232)
-                                                   : Color3B(232, 186, 120));
+        const Color3B intentColor = (foe.intent.kind == ht::Intent::Kind::Defend)
+            ? Color3B(135, 220, 235) : Color3B(255, 191, 117);
+        view.intentLabel->setColor(foe.isStunned() ? Color3B(193, 170, 247) : intentColor);
+        if (view.portrait != nullptr) {
+            view.portrait->setOpacity(foe.alive ? 255 : 55);
+        }
 
         std::string state;
         if (foe.block > 0) {

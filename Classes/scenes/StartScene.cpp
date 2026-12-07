@@ -24,20 +24,43 @@ bool StartScene::init() {
 
     const Size visible = Director::getInstance()->getVisibleSize();
     const Vec2 origin = Director::getInstance()->getVisibleOrigin();
-    const Vec2 center(origin.x + visible.width * 0.5f,
-                      origin.y + visible.height * 0.5f);
+    const float top = origin.y + visible.height;
+    const float right = origin.x + visible.width;
+    const float panelX = right - 442.0f;
+    const float panelCenter = panelX + 194.0f;
+    const float inset = panelX + 32.0f;
 
-    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
-    bg->setContentSize(visible);
-    addChild(bg, -1);
+    UIKit::addBackdrop(this, origin, visible, UIKit::Backdrop::Street, 255);
 
-    auto* title = UIKit::label("空洞磁带", 76, Color3B(232, 236, 244));
-    title->setPosition(Vec2(center.x, center.y + 220.0f));
+    auto* frame = DrawNode::create();
+    UIKit::drawCutPanel(frame, Vec2(panelX, origin.y + 94.0f), Size(388.0f, 546.0f),
+                        Color4F(0.045f, 0.06f, 0.07f, 0.96f), Theme::kPanelStroke, 27.0f);
+    frame->drawSolidRect(Vec2(inset, top - 143.0f),
+                         Vec2(inset + 62.0f, top - 140.0f), Theme::kPrimaryFill);
+    frame->drawSegment(Vec2(inset, origin.y + 338.0f), Vec2(inset + 324.0f, origin.y + 338.0f),
+                       0.6f, Theme::kPanelStroke);
+    frame->drawSegment(Vec2(origin.x + 68.0f, origin.y + 78.0f),
+                       Vec2(origin.x + 305.0f, origin.y + 78.0f),
+                       2.0f, Theme::kPrimaryFill);
+    addChild(frame, -1);
+
+    auto* title = UIKit::label("空洞磁带", 84, Theme::kTextPrimary);
+    title->enableOutline(Color4B(10, 13, 12, 255), 4);
+    title->setAnchorPoint(Vec2(0.0f, 0.5f));
+    title->setPosition(Vec2(origin.x + 65.0f, origin.y + 157.0f));
     addChild(title);
 
-    auto* subtitle = UIKit::label("深潜委托", 30, Color3B(112, 126, 148));
-    subtitle->setPosition(Vec2(center.x, center.y + 152.0f));
-    addChild(subtitle);
+    auto* wordmark = Label::createWithSystemFont("HOLLOW TAPE", "Arial Black", 25.0f);
+    wordmark->setColor(Theme::kAccent);
+    wordmark->enableOutline(Color4B(10, 13, 12, 255), 2);
+    wordmark->setAnchorPoint(Vec2(0.0f, 0.5f));
+    wordmark->setPosition(Vec2(origin.x + 69.0f, origin.y + 104.0f));
+    addChild(wordmark);
+
+    auto* heading = UIKit::label("深潜委托", 34, Theme::kTextPrimary);
+    heading->setAnchorPoint(Vec2(0.0f, 0.5f));
+    heading->setPosition(Vec2(inset, top - 119.0f));
+    addChild(heading);
 
     const bool resumable = RunContext::hasRun();
 
@@ -69,9 +92,14 @@ bool StartScene::init() {
 
         auto* saveInfo = UIKit::label(
             StringUtils::format("第 %d / %d 层　·　下一站 %s",
-                                run.currentFloor() + 1, ht::kMapFloorCount, nextName.c_str()), 24,
-            Color3B(148, 200, 208));
-        saveInfo->setPosition(Vec2(center.x, center.y + 78.0f));
+                                run.currentFloor() + 1, ht::kMapFloorCount, nextName.c_str()), 18,
+            Theme::kTextPrimary);
+        saveInfo->setAnchorPoint(Vec2(0.0f, 0.5f));
+        saveInfo->setPosition(Vec2(inset, top - 170.0f));
+        const float infoWidth = saveInfo->getContentSize().width;
+        if (infoWidth > 324.0f) {
+            saveInfo->setScale(324.0f / infoWidth);
+        }
         addChild(saveInfo);
 
         // 「已走几关」比「进度 x / 总数」有意义：分叉图上不可能走完全部节点，
@@ -82,71 +110,70 @@ bool StartScene::init() {
                                 run.hp(), run.maxHp(),
                                 static_cast<int>(run.deck().size()),
                                 run.coins()),
-            20, Color3B(96, 108, 124));
-        saveDetail->setPosition(Vec2(center.x, center.y + 40.0f));
+            15, Theme::kTextSecondary);
+        saveDetail->setAnchorPoint(Vec2(0.0f, 0.5f));
+        saveDetail->setPosition(Vec2(inset, top - 200.0f));
         addChild(saveDetail);
 
-        auto* resumeButton = UIKit::textButton("继续深潜", Size(320.0f, 74.0f), []() {
+        auto* resumeButton = UIKit::textButton("继续深潜", Size(324.0f, 60.0f), []() {
             Director::getInstance()->replaceScene(MapScene::createScene());
-        });
-        resumeButton->setPosition(Vec2(center.x, center.y - 40.0f));
+        }, UIKit::ButtonStyle::Primary);
+        resumeButton->setPosition(Vec2(panelCenter, top - 250.0f));
         addChild(resumeButton);
 
-        _newRunButton = UIKit::textButton("开始新的深潜", Size(320.0f, 58.0f), [this]() {
+        _newRunButton = UIKit::textButton("开始新的深潜", Size(324.0f, 46.0f), [this]() {
             onNewRunClicked();
         });
-        _newRunButton->setPosition(Vec2(center.x, center.y - 134.0f));
+        _newRunButton->setPosition(Vec2(panelCenter, top - 314.0f));
         addChild(_newRunButton);
 
-        _hintLabel = UIKit::label("", 18, Color3B(150, 96, 96));
-        _hintLabel->setPosition(Vec2(center.x, center.y - 190.0f));
+        _hintLabel = UIKit::label("", 15, Color3B(255, 160, 124));
+        _hintLabel->setPosition(Vec2(panelCenter, top - 357.0f));
         addChild(_hintLabel);
     } else {
-        auto* startButton = UIKit::textButton("开始潜航", Size(320.0f, 74.0f), []() {
+        auto* startButton = UIKit::textButton("开始潜航", Size(324.0f, 66.0f), []() {
             // 先选人再开局。牌组、音擎、发牌池全都由角色决定，
             // 所以这里不能直接 beginNewRun —— 那是「先上车再决定上哪辆车」。
             Director::getInstance()->replaceScene(CharacterSelectScene::createScene());
-        });
-        startButton->setPosition(Vec2(center.x, center.y - 10.0f));
+        }, UIKit::ButtonStyle::Primary);
+        startButton->setPosition(Vec2(panelCenter, top - 233.0f));
         addChild(startButton);
 
-        auto* tip = UIKit::label("进入空洞后无法回头，死亡即失去本次记录", 18,
-                                 Color3B(88, 98, 112));
-        tip->setPosition(Vec2(center.x, center.y - 110.0f));
+        auto* tip = UIKit::label("选择代理人，沿分支路线前往空洞深处。", 16,
+                                 Theme::kTextSecondary);
+        tip->setPosition(Vec2(panelCenter, top - 297.0f));
         addChild(tip);
     }
 
-    // 联机入口。和单机是两条独立流程：联机不碰存档，所以和「有没有存档」无关，
-    // 放在两屏都有的固定位置。加入方默认连本机（双开自测）；局域网对战在
-    // 运行目录放一个 host_ip.txt、第一行写房主 IP 即可（见 README「双人联机」）。
-    auto* hostButton = UIKit::textButton("创建联机房间", Size(260.0f, 58.0f), []() {
+    auto* coopTitle = UIKit::label("局域网协作", 18, Theme::kTextSecondary);
+    coopTitle->setAnchorPoint(Vec2(0.0f, 0.5f));
+    coopTitle->setPosition(Vec2(inset, origin.y + 308.0f));
+    addChild(coopTitle);
+
+    auto* hostButton = UIKit::textButton("创建房间", Size(154.0f, 53.0f), []() {
         Director::getInstance()->replaceScene(
             CoopLobbyScene::createHostScene(CoopContext::kCoopPort));
     });
-    hostButton->setPosition(Vec2(center.x - 150.0f, center.y - 280.0f));
+    hostButton->setPosition(Vec2(panelCenter - 85.0f, origin.y + 258.0f));
     addChild(hostButton);
 
-    auto* joinButton = UIKit::textButton("加入联机房间", Size(260.0f, 58.0f), []() {
+    auto* joinButton = UIKit::textButton("加入房间", Size(154.0f, 53.0f), []() {
         Director::getInstance()->replaceScene(
             CoopLobbyScene::createJoinScene(CoopContext::hostIpOverride("127.0.0.1"),
                                             CoopContext::kCoopPort));
     });
-    joinButton->setPosition(Vec2(center.x + 150.0f, center.y - 280.0f));
+    joinButton->setPosition(Vec2(panelCenter + 85.0f, origin.y + 258.0f));
     addChild(joinButton);
 
-    auto* version = UIKit::label("v0.3  ·  cocos2d-x 4.0  ·  F11 全屏", 18, Color3B(64, 72, 86));
-    version->setPosition(Vec2(center.x, origin.y + 34.0f));
-    addChild(version);
-
-    // 历史记录入口放右上角：它是「回头看」的东西，不参与「现在要不要开一局」
-    // 这个决定，所以不该挤在屏幕中间那两颗按钮旁边。
-    // 有没有存档都在这儿 —— 记录和存档是两回事，刚通关的人正是最想翻它的时候。
-    auto* historyButton = UIKit::textButton("深潜记录", Size(168.0f, 46.0f), []() {
+    auto* historyButton = UIKit::textButton("深潜记录", Size(324.0f, 50.0f), []() {
         Director::getInstance()->replaceScene(HistoryScene::createScene());
     });
-    historyButton->setPosition(Vec2(origin.x + visible.width - 118.0f,
-                                    origin.y + visible.height - 46.0f));
+    historyButton->setPosition(Vec2(panelCenter, origin.y + 191.0f));
     addChild(historyButton, 5);
+
+    auto* fullscreen = UIKit::label("F11 全屏", 16, Theme::kTextMuted);
+    fullscreen->setPosition(Vec2(panelCenter, origin.y + 137.0f));
+    addChild(fullscreen, 5);
 
     return true;
 }

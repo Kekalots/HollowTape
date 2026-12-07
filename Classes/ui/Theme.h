@@ -12,29 +12,30 @@
 namespace Theme {
 
     // —— 背景：从深蓝灰过渡到更深的底，替代原来各场景的纯黑 ——
-    const cocos2d::Color4B kBgTop(11, 15, 22, 255);
-    const cocos2d::Color4B kBgBottom(6, 7, 10, 255);
+    const cocos2d::Color4B kBgTop(24, 29, 34, 255);
+    const cocos2d::Color4B kBgBottom(8, 10, 12, 255);
 
     // —— 面板 ——
-    const cocos2d::Color4F kPanelFill(0.10f, 0.12f, 0.16f, 0.96f);
-    const cocos2d::Color4F kPanelStroke(0.30f, 0.38f, 0.46f, 1.0f);
+    const cocos2d::Color4F kPanelFill(0.08f, 0.10f, 0.12f, 0.96f);
+    const cocos2d::Color4F kPanelStroke(0.35f, 0.40f, 0.42f, 1.0f);
 
     // —— 按钮 ——
-    const cocos2d::Color4F kButtonFill(0.08f, 0.10f, 0.13f, 0.94f);
-    const cocos2d::Color4F kButtonStroke(0.30f, 0.40f, 0.48f, 1.0f);
-    const cocos2d::Color4F kButtonFillPressed(0.16f, 0.50f, 0.58f, 0.94f);
-    const cocos2d::Color4F kButtonStrokePressed(0.36f, 0.92f, 0.98f, 1.0f);
+    const cocos2d::Color4F kButtonFill(0.09f, 0.12f, 0.14f, 0.98f);
+    const cocos2d::Color4F kButtonStroke(0.31f, 0.36f, 0.39f, 1.0f);
+    const cocos2d::Color4F kButtonFillPressed(0.22f, 0.29f, 0.19f, 1.0f);
+    const cocos2d::Color4F kPrimaryFill(0.82f, 0.94f, 0.31f, 1.0f);
+    const cocos2d::Color4F kPrimaryHover(0.91f, 1.0f, 0.48f, 1.0f);
 
     // —— 投影 ——
     const cocos2d::Color4F kShadow(0.0f, 0.0f, 0.0f, 0.30f);
 
     // —— 文字 ——
-    const cocos2d::Color3B kTextPrimary(228, 236, 246);
-    const cocos2d::Color3B kTextSecondary(148, 162, 184);
-    const cocos2d::Color3B kTextMuted(96, 108, 124);
-    const cocos2d::Color3B kTextButton(196, 208, 220);
+    const cocos2d::Color3B kTextPrimary(241, 244, 234);
+    const cocos2d::Color3B kTextSecondary(178, 194, 197);
+    const cocos2d::Color3B kTextMuted(139, 157, 162);
+    const cocos2d::Color3B kTextButton(225, 233, 226);
 
-    // —— 主强调色（品牌青） ——
-    const cocos2d::Color3B kAccent(130, 226, 246);
+    const cocos2d::Color3B kAccent(212, 240, 78);
+    const cocos2d::Color3B kInk(17, 23, 14);
 
 }  // namespace Theme

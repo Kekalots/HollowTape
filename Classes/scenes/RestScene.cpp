@@ -60,9 +60,8 @@ bool RestScene::init() {
     }
 
     const Size visible = Director::getInstance()->getVisibleSize();
-    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
-    bg->setContentSize(visible);
-    addChild(bg, -1);
+    UIKit::addBackdrop(this, Director::getInstance()->getVisibleOrigin(), visible,
+                       UIKit::Backdrop::Depths, 110);
 
     if (!RunContext::hasRun() ||
         _nodeIndex < 0 ||

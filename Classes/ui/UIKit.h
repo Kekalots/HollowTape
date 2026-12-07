@@ -6,16 +6,33 @@
 
 namespace UIKit {
 
+enum class Backdrop { Street, Depths };
+enum class ButtonStyle { Secondary, Primary };
+
+void addBackdrop(cocos2d::Node* scene,
+                 const cocos2d::Vec2& origin,
+                 const cocos2d::Size& size,
+                 Backdrop backdrop,
+                 unsigned char opacity);
+
 cocos2d::Label* label(const std::string& text,
                       int fontSize,
                       const cocos2d::Color3B& color = cocos2d::Color3B::WHITE);
 
 cocos2d::Node* textButton(const std::string& text,
                           const cocos2d::Size& size,
-                          const std::function<void()>& onClick);
+                          const std::function<void()>& onClick,
+                          ButtonStyle style = ButtonStyle::Secondary);
 
 // 改按钮上的文字。用于「开始新的深潜」→「确认放弃当前进度」这种二次确认。
 void setButtonText(cocos2d::Node* button, const std::string& text);
+
+void drawCutPanel(cocos2d::DrawNode* node,
+                  const cocos2d::Vec2& origin,
+                  const cocos2d::Size& size,
+                  const cocos2d::Color4F& fill,
+                  const cocos2d::Color4F& stroke,
+                  float cut = 14.0f);
 
 // —— 圆角面板绘制（视觉地基）——
 //

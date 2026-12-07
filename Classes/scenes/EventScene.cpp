@@ -79,9 +79,7 @@ bool EventScene::init() {
                       origin.y + visible.height * 0.5f);
     const float top = origin.y + visible.height;
 
-    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
-    bg->setContentSize(visible);
-    addChild(bg, -1);
+    UIKit::addBackdrop(this, origin, visible, UIKit::Backdrop::Depths, 105);
 
     if (!RunContext::hasRun() ||
         _nodeIndex < 0 ||

@@ -49,9 +49,7 @@ bool RewardScene::init() {
                       origin.y + visible.height * 0.5f);
     const float top = origin.y + visible.height;
 
-    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
-    bg->setContentSize(visible);
-    addChild(bg, -1);
+    UIKit::addBackdrop(this, origin, visible, UIKit::Backdrop::Depths, 116);
 
     // 没存档说明是被异常路径推进来的（比如大厅被清档后场景还没换），
     // 与其在这里崩，不如安静地退回主界面。

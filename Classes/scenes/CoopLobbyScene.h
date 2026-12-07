@@ -21,7 +21,8 @@ public:
 
 private:
     struct Slot {
-        cocos2d::Node* root = nullptr;
+        cocos2d::Label* caption = nullptr;
+        cocos2d::Sprite* portrait = nullptr;
         std::string name;
     };
 

@@ -175,9 +175,7 @@ bool HistoryScene::init() {
     const Vec2 origin = Director::getInstance()->getVisibleOrigin();
     const Vec2 center(origin.x + visible.width * 0.5f, origin.y + visible.height * 0.5f);
 
-    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
-    bg->setContentSize(visible);
-    addChild(bg, -1);
+    UIKit::addBackdrop(this, origin, visible, UIKit::Backdrop::Depths, 90);
 
     const std::vector<ht::RunRecord>& list = RunContext::history();
 

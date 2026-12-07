@@ -18,6 +18,7 @@ class CoopSession;
 struct FoeView {
     cocos2d::Node* root = nullptr;
     cocos2d::DrawNode* frame = nullptr;
+    cocos2d::Sprite* portrait = nullptr;
     cocos2d::Label* nameLabel = nullptr;
     cocos2d::Label* hpLabel = nullptr;
     cocos2d::Label* intentLabel = nullptr;
@@ -79,6 +80,7 @@ private:
 
     // 正在等待选择目标的手牌下标，-1 表示不在选目标状态。
     int _pendingCard = -1;
+    float _handScale = 1.0f;
 
     cocos2d::Size _visible;
     cocos2d::Vec2 _origin;

@@ -159,17 +159,16 @@ bool CharacterSelectScene::init() {
                       origin.y + visible.height * 0.5f);
     const float top = origin.y + visible.height;
 
-    auto* bg = LayerGradient::create(Theme::kBgTop, Theme::kBgBottom);
-    bg->setContentSize(visible);
-    addChild(bg, -1);
+    UIKit::addBackdrop(this, origin, visible, UIKit::Backdrop::Street, 121);
 
     _chars = ht::playableCharacters();
 
-    auto* title = UIKit::label("选择代理人", 42, Color3B(228, 234, 244));
+    auto* title = UIKit::label("选择代理人", 42, Theme::kTextPrimary);
+    title->enableOutline(Color4B(10, 13, 12, 245), 3);
     title->setPosition(Vec2(center.x, top - 40.0f));
     addChild(title, 5);
 
-    auto* sub = UIKit::label("三位代理人，三套互不共享的牌组", 16, Color3B(108, 120, 138));
+    auto* sub = UIKit::label("三位代理人，三套互不共享的牌组", 17, Theme::kTextSecondary);
     sub->setPosition(Vec2(center.x, top - 76.0f));
     addChild(sub, 5);
 
@@ -317,13 +316,13 @@ void CharacterSelectScene::buildDescription() {
 
     // 没选人之前这里只有一句话。不摆一个灰掉的「开始」按钮 ——
     // 灰按钮只会让人点它，然后什么都没发生。
-    _hint = UIKit::label("点选一位代理人", 18, Color3B(96, 108, 124));
+    _hint = UIKit::label("点选一位代理人", 18, Theme::kTextSecondary);
     _hint->setPosition(Vec2(center.x, origin.y + 176.0f));
     addChild(_hint, 3);
 
     _startButton = UIKit::textButton("开始潜航", Size(260.0f, 52.0f), [this]() {
         startRun();
-    });
+    }, UIKit::ButtonStyle::Primary);
     _startButton->setPosition(Vec2(center.x, origin.y + 62.0f));
     _startButton->setVisible(false);
     addChild(_startButton, 4);
@@ -762,10 +761,9 @@ void CharacterSelectScene::redrawSlots() {
                                 : Color4F(0.072f, 0.079f, 0.098f, 1.0f);
         const Color4F stroke = on ? accentF : Color4F(0.17f, 0.19f, 0.22f, 1.0f);
 
-        // 圆角卡体 + 右下投影；选中态描边加粗（1.5→2.5px），替代原来的双圈。
-        UIKit::drawPanel(slot.frame, Vec2(0.0f, 0.0f), Size(kPanelW, kPanelH), fill,
-                         16.0f, stroke, on ? 2.5f : 1.5f,
-                         Color4F(0.0f, 0.0f, 0.0f, 0.30f), 3.0f);
+        UIKit::drawCutPanel(slot.frame, Vec2(3.0f, -3.0f), Size(kPanelW, kPanelH),
+                            Theme::kShadow, Color4F(0.0f, 0.0f, 0.0f, 0.0f), 21.0f);
+        UIKit::drawCutPanel(slot.frame, Vec2::ZERO, Size(kPanelW, kPanelH), fill, stroke, 21.0f);
 
         // 立绘框。图没铺满时，这个框就是「这张卡属于谁」的边界。
         slot.frame->drawSolidRect(Vec2(kArtX, kArtY),
@@ -777,7 +775,7 @@ void CharacterSelectScene::redrawSlots() {
                                 : Color4F(0.13f, 0.145f, 0.17f, 1.0f));
 
         if (on) {
-            slot.frame->drawSolidRect(Vec2(0.0f, 0.0f), Vec2(kPanelW, 3.0f), accentF);
+            slot.frame->drawSolidRect(Vec2(24.0f, 2.0f), Vec2(kPanelW - 8.0f, 6.0f), accentF);
         }
 
         slot.name->setColor(on ? accent : Color3B(196, 206, 218));
