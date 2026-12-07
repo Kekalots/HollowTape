@@ -1,4 +1,5 @@
 #include "ui/CardView.h"
+#include "ui/CardArtwork.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
 
@@ -12,7 +13,152 @@ namespace CardView {
 namespace {
 
 const float kBaseWidth = 138.0f;
-const float kBaseHeight = 186.0f;
+
+struct DeckSkin {
+    Color3B accent;
+    Color3B bodyInk;
+    Color4F caseColor;
+    Color4F body;
+    Color4F title;
+    float cut;
+};
+
+DeckSkin deckSkin(ht::CharacterId owner, bool dim) {
+    if (dim) {
+        return {{154, 174, 184}, {166, 182, 187}, {0.085f, 0.10f, 0.13f, 1.0f},
+                {0.093f, 0.11f, 0.14f, 1.0f}, {0.18f, 0.21f, 0.26f, 1.0f}, 12.0f};
+    }
+    switch (owner) {
+        case ht::CharacterId::Ye:
+            return {{244, 82, 64}, {45, 37, 35}, {0.145f, 0.112f, 0.105f, 1.0f},
+                    {0.94f, 0.887f, 0.80f, 1.0f}, {0.56f, 0.115f, 0.09f, 1.0f}, 16.0f};
+        case ht::CharacterId::Liu:
+            return {{43, 231, 199}, {220, 233, 229}, {0.125f, 0.15f, 0.15f, 1.0f},
+                    {0.063f, 0.085f, 0.085f, 1.0f}, {0.105f, 0.205f, 0.184f, 1.0f}, 8.0f};
+        case ht::CharacterId::Wan:
+            return {{135, 190, 255}, {221, 233, 251}, {0.066f, 0.118f, 0.22f, 1.0f},
+                    {0.037f, 0.066f, 0.135f, 1.0f}, {0.105f, 0.235f, 0.49f, 1.0f}, 12.0f};
+        case ht::CharacterId::None:
+            break;
+    }
+    return {{160, 190, 202}, {194, 210, 215}, {0.12f, 0.18f, 0.21f, 1.0f},
+            {0.068f, 0.087f, 0.10f, 1.0f}, {0.152f, 0.205f, 0.24f, 1.0f}, 12.0f};
+}
+
+void drawDeckMark(DrawNode* draw, ht::CharacterId owner, const Vec2& center,
+                  float s, const Color4F& color) {
+    const auto p = [&](float x, float y) { return center + Vec2(x, y) * s; };
+    switch (owner) {
+        case ht::CharacterId::Ye:
+            draw->drawTriangle(p(-9, -4), p(1, -1), p(9, 7), color);
+            draw->drawTriangle(p(-6, -7), p(4, -4), p(9, 2), color);
+            break;
+        case ht::CharacterId::Liu:
+            draw->drawCircle(center, 6.5f * s, 0.0f, 24, false, color);
+            draw->drawDot(p(-3.3f, 0.0f), 0.85f * s, color);
+            draw->drawDot(p(-1.7f, 2.8f), 0.85f * s, color);
+            draw->drawDot(p(1.7f, 2.8f), 0.85f * s, color);
+            draw->drawSegment(p(0, -1), p(5, -4), 0.65f * s, color);
+            break;
+        case ht::CharacterId::Wan:
+            draw->drawTriangle(p(-2, -2), p(0, 8), p(2, -2), color);
+            draw->drawTriangle(p(-2, 2), p(0, -8), p(2, 2), color);
+            draw->drawTriangle(p(-8, 0), p(2, 2), p(2, -2), color);
+            draw->drawTriangle(p(8, 0), p(-2, 2), p(-2, -2), color);
+            draw->drawDot(p(10, 3), 1.15f * s, color);
+            break;
+        case ht::CharacterId::None:
+            break;
+    }
+}
+
+void drawCostBadge(DrawNode* face, ht::CharacterId owner, const Vec2& center,
+                   float s, const Color4F& accent, const Color4F& dark) {
+    const auto p = [&](float x, float y) { return center + Vec2(x, y) * s; };
+    switch (owner) {
+        case ht::CharacterId::Ye: {
+            const Vec2 slash[] = {p(-16, -14), p(9, -14), p(17, 14), p(-16, 14)};
+            face->drawPolygon(slash, 4, accent, 1.0f * s, dark);
+            face->drawSegment(p(-11, -14), p(-11, 14), 0.75f * s, dark);
+            break;
+        }
+        case ht::CharacterId::Liu:
+            face->drawDot(center, 17.0f * s, dark);
+            face->drawDot(center, 14.0f * s, accent);
+            face->drawCircle(center, 16.0f * s, 0.0f, 32, false, accent);
+            break;
+        case ht::CharacterId::Wan:
+            UIKit::drawCutPanel(face, p(-16, -14), Size(32.0f * s, 28.0f * s),
+                               accent, dark, 7.0f * s);
+            face->drawSegment(p(-10, -10), p(10, -10), 0.55f * s, dark);
+            break;
+        case ht::CharacterId::None:
+            UIKit::drawCutPanel(face, p(-14, -14), Size(28.0f * s, 28.0f * s),
+                               accent, dark, 5.0f * s);
+            break;
+    }
+}
+
+void drawTitlePlate(DrawNode* face, ht::CharacterId owner, const Rect& strip,
+                    float s, const DeckSkin& skin) {
+    const float left = strip.getMinX();
+    const float right = strip.getMaxX();
+    const float low = strip.getMinY();
+    const float high = strip.getMaxY();
+    const Color4F accent(skin.accent);
+    switch (owner) {
+        case ht::CharacterId::Ye: {
+            const Vec2 ribbon[] = {{left, low}, {right - 8.0f * s, low}, {right, high}, {left, high}};
+            face->drawPolygon(ribbon, 4, skin.title, 0.0f, accent);
+            face->drawSegment({left + 1.0f * s, low + 1.0f * s},
+                              {right - 9.0f * s, low + 1.0f * s}, 0.55f * s, accent);
+            break;
+        }
+        case ht::CharacterId::Liu:
+            UIKit::drawPanel(face, strip.origin, strip.size, skin.title, 5.0f * s,
+                             Color4F(accent.r, accent.g, accent.b, 0.8f), 0.85f * s);
+            face->drawDot({left + 6.0f * s, (low + high) * 0.5f}, 1.55f * s, accent);
+            face->drawDot({right - 6.0f * s, (low + high) * 0.5f}, 1.55f * s, accent);
+            break;
+        case ht::CharacterId::Wan:
+            UIKit::drawCutPanel(face, strip.origin, strip.size, skin.title, accent, 7.0f * s);
+            face->drawSegment({left + 11.0f * s, low + 2.0f * s},
+                              {right - 4.0f * s, low + 2.0f * s}, 0.55f * s, accent);
+            break;
+        case ht::CharacterId::None:
+            face->drawSolidRect(strip.origin, Vec2(right, high), skin.title);
+            break;
+    }
+}
+
+Sprite* createArtwork(const ht::CardDef& card, const Size& window) {
+    const auto tile = CardArtwork::find(card);
+    if (!tile.path) {
+        return nullptr;
+    }
+    auto* cache = Director::getInstance()->getTextureCache();
+    auto* texture = cache->getTextureForKey(tile.path);
+    if (!texture && FileUtils::getInstance()->isFileExist(tile.path)) {
+        texture = cache->addImage(tile.path);
+    }
+    if (!texture) {
+        return nullptr;
+    }
+
+    const Size atlas = texture->getContentSize();
+    const Size cell(atlas.width / CardArtwork::kColumns, atlas.height / CardArtwork::kRows);
+    const int column = tile.index % CardArtwork::kColumns;
+    const int row = tile.index / CardArtwork::kColumns;
+    // 留出栅格边线，再按卡面的画窗比例居中裁切。
+    const float aspect = window.width / window.height;
+    const float width = std::min(cell.width * 0.96f, cell.height * 0.92f * aspect);
+    const float height = width / aspect;
+    const Rect crop((column + 0.5f) * cell.width - width * 0.5f,
+                    (row + 0.5f) * cell.height - height * 0.5f, width, height);
+    auto* sprite = Sprite::createWithTexture(texture, crop);
+    sprite->setScale(window.width / width);
+    return sprite;
+}
 
 int fontAt(float base, float scale) {
     const int size = static_cast<int>(std::lround(base * scale));
@@ -424,89 +570,112 @@ Node* create(const ht::CardDef& card, const Size& size, bool dim, int costOverri
     const float w = size.width;
     const float h = size.height;
     const float s = w / kBaseWidth;
-
-    const Color3B accent = rarityColor(card.rarity);
-    const Color4F stroke = rarityStroke(card.rarity, dim);
-
-    auto* bg = DrawNode::create();
-
-    const Color4F fill = dim ? Color4F(0.068f, 0.081f, 0.09f, 1.0f)
-                             : Color4F(0.10f, 0.143f, 0.158f, 1.0f);
+    const DeckSkin skin = deckSkin(card.owner, dim);
+    const Color4F accent(skin.accent);
+    const Color4F edge(accent.r, accent.g, accent.b, dim ? 0.48f : 0.8f);
+    const Color4F trim = card.upgraded && !dim ? Color4F(upgradedColor()) : edge;
     const Color4F clear(0.0f, 0.0f, 0.0f, 0.0f);
-    const Color4F band = dim
-        ? Color4F(stroke.r, stroke.g, stroke.b, 1.0f)
-        : Color4F(accent);
-    UIKit::drawCutPanel(bg, Vec2(3.0f * s, -3.0f * s), size, Theme::kShadow, clear, 13.0f * s);
-    UIKit::drawCutPanel(bg, Vec2::ZERO, size, fill, stroke, 13.0f * s);
-    bg->drawSolidRect(Vec2(10.0f * s, h - 5.0f * s),
-                      Vec2(w - 18.0f * s, h - 2.0f * s), band);
-    UIKit::drawCutPanel(bg, Vec2(9.0f * s, h - 43.0f * s), Size(31.0f * s, 31.0f * s),
-                       band, clear, 6.0f * s);
-    bg->drawSegment(Vec2(11.0f * s, h - 70.0f * s), Vec2(w - 11.0f * s, h - 70.0f * s),
-                    0.65f, stroke);
-    bg->drawSegment(Vec2(11.0f * s, 27.0f * s), Vec2(w - 11.0f * s, 27.0f * s),
-                    0.65f, stroke);
+    const Color4F badgeBase(0.045f, 0.053f, 0.071f, 0.95f);
+    const Color3B rankColor = dim ? Color3B(145, 160, 171) : rarityColor(card.rarity);
 
-    node->addChild(bg, 0);
+    const std::string rules = describe(card);
+    const auto ruleLines = 1 + std::count(rules.begin(), rules.end(), '\n');
+    const float artTop = h - 7.0f * s;
+    float artHeight = 71.0f * s;
+    if (ruleLines <= 2) {
+        artHeight = 87.0f * s;
+    } else if (ruleLines > 4) {
+        artHeight = 52.0f * s;
+    }
+    const float artBottom = artTop - artHeight;
+    const float artInset = 8.0f * s;
+    const Vec2 artOrigin(artInset, artBottom);
+    const Size artSize(w - 2.0f * artInset, artHeight);
+    const float footerTop = 22.0f * s;
+    const Rect titleStrip(6.0f * s, artBottom - 19.0f * s, w - 12.0f * s, 23.0f * s);
+    const Vec2 costCenter(23.0f * s, artTop - 16.0f * s);
+    const Vec2 markCenter(w - 20.0f * s, artBottom + 14.0f * s);
 
-    // 升级牌的名字走金色。这不是装饰：手牌里一叠同名卡，+号在右上角很容易漏看，
-    // 名字变色能让人一眼数出「我有几张已经锻过」。
-    const Color3B nameColor = dim ? Color3B(148, 161, 166)
-                                  : (card.upgraded ? upgradedColor()
-                                                   : Theme::kTextPrimary);
-    const Color3B bodyColor = dim ? Color3B(137, 153, 159) : Theme::kTextSecondary;
-    const Color3B costColor = dim ? Theme::kTextSecondary : Theme::kInk;
+    auto* frame = DrawNode::create();
+    const float cut = skin.cut * s;
+    UIKit::drawCutPanel(frame, Vec2(3.0f * s, -3.0f * s), size, Theme::kShadow, clear, cut);
+    UIKit::drawCutPanel(frame, Vec2::ZERO, size, skin.caseColor, trim, cut);
+    frame->drawSolidRect(Vec2(5.0f * s, footerTop),
+                         Vec2(w - 5.0f * s, titleStrip.getMinY() + 2.0f * s), skin.body);
+    frame->drawSolidRect(artOrigin, Vec2(w - artInset, artTop), skin.body);
+    node->addChild(frame, 0);
 
-    // 费用和牌名分两行。原来两者共用顶部一行、牌名居中 ——
-    // 四字牌名（电弧横斩）在 160 宽的卡面上会直接压在费用数字上，
-    // 卡面越小撞得越狠。分成两行之后，卡面再窄也不会重叠。
-    // X 费牌的角标写 X：「-1」会让人以为这张牌能白嫖。
-    //
-    // 这里读的是 shownCost 而不是 card.cost：晦尽在战斗里可能已经是 1 费，
-    // 角标还写 4 的话，玩家点下去会以为系统扣错了钱。
+    if (auto* artwork = createArtwork(card, artSize)) {
+        artwork->setPosition(Vec2(w * 0.5f, artBottom + artHeight * 0.5f));
+        if (dim) {
+            artwork->setColor(Color3B(126, 132, 148));
+        }
+        node->addChild(artwork, 1);
+    }
+
+    auto* face = DrawNode::create();
+    face->drawRect(artOrigin, Vec2(w - artInset, artTop), edge);
+    face->drawSolidRect(Vec2(7.0f * s, h - 5.0f * s),
+                        Vec2(54.0f * s, h - 3.0f * s), trim);
+    face->drawSolidRect(Vec2(5.0f * s, footerTop),
+                        Vec2(w - 5.0f * s, footerTop + 1.0f * s), edge);
+    drawTitlePlate(face, card.owner, titleStrip, s, skin);
+    UIKit::drawCutPanel(face, markCenter - Vec2(12.0f * s, 10.0f * s),
+                       Size(24.0f * s, 20.0f * s), badgeBase, clear, 4.0f * s);
+    drawDeckMark(face, card.owner, markCenter, s, accent);
+
+    Color4F costFill = accent;
+    if (!dim && card.owner == ht::CharacterId::Ye) {
+        costFill = Color4F(Color3B(247, 226, 191));
+    } else if (!dim && card.owner == ht::CharacterId::Wan) {
+        costFill = Color4F(Color3B(192, 223, 251));
+    }
+    drawCostBadge(face, card.owner, costCenter, s, costFill, badgeBase);
+    face->drawDot(Vec2(w - 36.0f * s, 12.0f * s), 1.8f * s, Color4F(rankColor));
+    node->addChild(face, 2);
+
     const std::string costText = (shownCost == ht::kCostX)
         ? std::string("X")
         : StringUtils::format("%d", shownCost);
-    auto* cost = UIKit::label(costText, fontAt(23.0f, s), costColor);
-    cost->setPosition(Vec2(24.5f * s, h - 27.5f * s));
-    node->addChild(cost, 2);
+    auto* cost = UIKit::label(costText, fontAt(21.0f, s), Theme::kInk);
+    cost->setPosition(costCenter);
+    node->addChild(cost, 3);
 
-    auto* nameLabel = UIKit::label(card.name, fontAt(20.0f, s), nameColor);
-    nameLabel->setPosition(Vec2(w * 0.5f, h - 56.0f * s));
-    const float nameWidth = nameLabel->getContentSize().width;
-    if (nameWidth > w - 19.0f * s) {
-        nameLabel->setScale((w - 19.0f * s) / nameWidth);
+    const Color3B nameColor = dim ? Color3B(175, 190, 197)
+                                : (card.upgraded ? upgradedColor() : Theme::kTextPrimary);
+    auto* nameLabel = UIKit::label(card.name, fontAt(18.5f, s), nameColor);
+    nameLabel->setPosition(Vec2(w * 0.5f, titleStrip.getMidY() + 0.35f * s));
+    const Size nameSize = nameLabel->getContentSize();
+    if (nameSize.width > 0.0f && nameSize.height > 0.0f) {
+        const float fit = std::min((w - 31.0f * s) / nameSize.width,
+                                   (titleStrip.size.height - 2.0f * s) / nameSize.height);
+        nameLabel->setScale(std::min(1.0f, fit));
     }
-    node->addChild(nameLabel, 2);
+    node->addChild(nameLabel, 3);
 
-    auto* body = UIKit::label(describe(card), fontAt(16.0f, s), bodyColor);
-    const float bodyTop = h - 75.0f * s;
-    const float bodyBottom = 31.0f * s;
+    auto* body = UIKit::label(rules, fontAt(15.0f, s), skin.bodyInk);
+    const float bodyTop = titleStrip.getMinY() - 2.0f * s;
+    const float bodyBottom = footerTop + 2.0f * s;
     body->setPosition(Vec2(w * 0.5f, (bodyTop + bodyBottom) * 0.5f));
     const Size text = body->getContentSize();
     if (text.width > 0.0f && text.height > 0.0f) {
-        const float fit = std::min((w - 18.0f * s) / text.width,
+        const float fit = std::min((w - 19.0f * s) / text.width,
                                    std::max(1.0f, bodyTop - bodyBottom) / text.height);
         body->setScale(std::min(1.0f, fit));
     }
-    node->addChild(body, 2);
+    node->addChild(body, 3);
 
-    // 底部一行两件东西：左边「要不要选目标」，右边品质字母。
-    if (ht::needsTarget(card)) {
-        auto* mark = UIKit::label("※ 需目标", fontAt(13.0f, s),
-                                  dim ? Color3B(80, 86, 96) : Color3B(104, 132, 148));
+    const char* footer = ht::needsTarget(card) ? "※ 需目标" : ht::characterName(card.owner);
+    if (*footer) {
+        auto* mark = UIKit::label(footer, fontAt(11.0f, s),
+                                  dim ? skin.bodyInk : Theme::kTextSecondary);
         mark->setAnchorPoint(Vec2(0.0f, 0.5f));
-        mark->setPosition(Vec2(12.0f * s, 15.0f * s));
-        node->addChild(mark, 2);
+        mark->setPosition(Vec2(18.0f * s, 12.0f * s));
+        node->addChild(mark, 3);
     }
-
-    // 字母是给色弱玩家和「截图看不清颜色」的场合准备的保险。
-    // 小、克制、不抢戏，但缺了它这套分级就不完整。
-    auto* letter = UIKit::label(ht::rarityLetter(card.rarity), fontAt(14.0f, s),
-                                dim ? Color3B(88, 92, 100) : accent);
-    letter->setAnchorPoint(Vec2(1.0f, 0.5f));
-    letter->setPosition(Vec2(w - 12.0f * s, 15.0f * s));
-    node->addChild(letter, 2);
+    auto* letter = UIKit::label(ht::rarityLetter(card.rarity), fontAt(12.0f, s), rankColor);
+    letter->setPosition(Vec2(w - 23.0f * s, 12.0f * s));
+    node->addChild(letter, 3);
 
     return node;
 }
