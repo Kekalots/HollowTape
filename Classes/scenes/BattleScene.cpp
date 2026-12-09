@@ -11,6 +11,7 @@
 #include "audio/AudioManager.h"
 
 #include "core/Economy.h"
+#include "core/CharacterTable.h"
 #include "core/MapData.h"
 #include "core/RelicTable.h"
 #include "ui/RelicBar.h"
@@ -33,12 +34,47 @@ const float kFoeHeight = 218.0f;
 const float kFoeSpacing = 196.0f;
 const float kFoeY = 444.0f;
 
+// 玩家角色框。比敌人框（168×218）大一圈，摆在左侧状态栏右缘（272）和
+// 三个敌人时最左那个（左边缘 530）中间那块空地上 —— 258 宽只够放 200，
+// 再多就会把敌人挤歪。中轴和敌人齐平，「你在这头、它们在那头」才是对峙。
+const float kPlayerW = 200.0f;
+const float kPlayerH = 252.0f;
+const float kPlayerCenterX = 404.0f;
+// 框内立绘区：底部 36 让给名字。
+const float kPlayerArtH = 196.0f;
+const float kPlayerArtY = 38.0f;
+// 框上方那根长血条。比敌人的血条（132 宽）长一半 —— 它是这一屏最需要
+// 一眼读到的数，缩在左上角一行小字里浪费了这个位置。
+const float kPlayerBarH = 16.0f;
+const float kPlayerBarGap = 14.0f;
+
 const Color4F kFoeFillAlive(0.09f, 0.12f, 0.14f, 0.98f);
 const Color4F kFoeFillDead(0.06f, 0.06f, 0.07f, 1.0f);
 const Color4F kFoeBorderAlive(0.38f, 0.43f, 0.46f, 1.0f);
 const Color4F kFoeBorderDead(0.17f, 0.17f, 0.19f, 1.0f);
 const Color4F kFoeBorderTarget(0.82f, 0.94f, 0.31f, 1.0f);
 const Color4F kFoeBorderStun(0.62f, 0.48f, 0.86f, 1.0f);
+
+// 玩家一侧的主色。不用 Theme::kPrimaryFill —— 那个亮黄绿在战斗里是
+// 「可以打的目标」的意思，套到自己框上会和敌人被选中时的边框撞车。
+// 青蓝是这一屏唯一属于「我方」的颜色。
+const Color4F kPlayerAccent(0.36f, 0.80f, 0.92f, 1.0f);
+
+// 素材文件名。扩展名按顺序试 —— 立绘的格式不受控，png / jpg 都得认。
+// 都找不到时返回空串，由调用方画占位，而不是让 Sprite::create 拿到空路径。
+std::string assetFile(const std::string& base) {
+    if (base.empty()) {
+        return std::string();
+    }
+    const char* exts[] = { ".png", ".jpg", ".jpeg" };
+    for (const char* ext : exts) {
+        const std::string path = "res/" + base + ext;
+        if (FileUtils::getInstance()->isFileExist(path)) {
+            return path;
+        }
+    }
+    return std::string();
+}
 
 }
 
@@ -94,6 +130,7 @@ bool BattleScene::init(int nodeIndex) {
 
     buildFrame();
     buildFoes();
+    buildPlayer();
     buildRelics();
     refreshStatus();
     refreshFoes();
@@ -138,6 +175,7 @@ bool BattleScene::initCoop() {
 
     buildFrame();
     buildFoes();
+    buildPlayer();
     refreshStatus();
     refreshFoes();
     rebuildHand();
@@ -233,19 +271,16 @@ void BattleScene::buildFrame() {
     _allyLabel->setVisible(false);
     addChild(_allyLabel, 5);
 
-    _hpLabel = UIKit::label("", 28, Color3B(232, 236, 244));
-    _hpLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
-    _hpLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 570.0f));
-    addChild(_hpLabel, 5);
-
+    // 血量不再写在这里：它有了角色框上方那根长血条，缩在左上角一行小字里
+    // 反而和敌人那三条血条对不上位置。这一列从护盾开始。
     _blockLabel = UIKit::label("", 22, Color3B(126, 194, 232));
     _blockLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
-    _blockLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 528.0f));
+    _blockLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 570.0f));
     addChild(_blockLabel, 5);
 
     _energyLabel = UIKit::label("", 24, Theme::kAccent);
     _energyLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
-    _energyLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 486.0f));
+    _energyLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 528.0f));
     addChild(_energyLabel, 5);
 
     _pileLabel = UIKit::label("", 16, Theme::kTextSecondary);
@@ -255,7 +290,7 @@ void BattleScene::buildFrame() {
     // 连击叠层。排在遗物栏下面：它是遗物给的效果，读起来是「这件东西现在到几层了」。
     _comboLabel = UIKit::label("", 20, Color3B(232, 176, 108));
     _comboLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
-    _comboLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 404.0f));
+    _comboLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 446.0f));
     _comboLabel->setVisible(false);
     addChild(_comboLabel, 5);
 
@@ -263,7 +298,7 @@ void BattleScene::buildFrame() {
     // 分开摆是为了将来真有双流派时也不会叠在一起。
     _emberLabel = UIKit::label("", 20, Color3B(226, 138, 86));
     _emberLabel->setAnchorPoint(Vec2(0.0f, 0.5f));
-    _emberLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 372.0f));
+    _emberLabel->setPosition(Vec2(_origin.x + 60.0f, _origin.y + 414.0f));
     _emberLabel->setVisible(false);
     addChild(_emberLabel, 5);
 
@@ -306,7 +341,7 @@ void BattleScene::buildRelics() {
     const float boxSize = 28.0f;
     const float gap = 6.0f;
     const float x = _origin.x + 60.0f;
-    const float y = _origin.y + 436.0f;
+    const float y = _origin.y + 478.0f;
 
     // 说明放在横条右边而不是下面：下面是手牌区，往上挤会把敌人推歪。
     _relicTip = UIKit::label("", 17, Color3B(226, 200, 148));
@@ -400,6 +435,13 @@ void BattleScene::buildFoes() {
         view.previewLabel->setVisible(false);
         view.root->addChild(view.previewLabel, 3);
 
+        // 挨打时闪白的那一层。铺在最上面，连立绘和文字一起闪 ——
+        // 只闪边框的话，三个敌人并排时根本看不出是哪一个挨了打。
+        // 用 LayerColor 是因为它认 FadeTo / setOpacity，DrawNode 不认。
+        view.flash = LayerColor::create(Color4B(255, 255, 255, 0), kFoeWidth, kFoeHeight);
+        view.flash->setVisible(false);
+        view.root->addChild(view.flash, 9);
+
         // 触摸只在「等选目标」时生效，其余时候不接管事件，
         // 免得以后在上面加别的交互时被这层挡住。
         Node* root = view.root;
@@ -425,6 +467,168 @@ void BattleScene::buildFoes() {
 
         _foeViews.push_back(view);
     }
+}
+
+void BattleScene::buildPlayer() {
+    const Vec2 at(_origin.x + kPlayerCenterX, _origin.y + kFoeY);
+
+    _player.root = Node::create();
+    _player.root->setContentSize(Size(kPlayerW, kPlayerH));
+    _player.root->setAnchorPoint(Vec2(0.5f, 0.5f));
+    _player.root->setPosition(at);
+    addChild(_player.root, 5);
+
+    _player.frame = DrawNode::create();
+    _player.root->addChild(_player.frame, 0);
+    UIKit::drawCutPanel(_player.frame, Vec2::ZERO, Size(kPlayerW, kPlayerH),
+                        Color4F(0.075f, 0.098f, 0.115f, 0.97f),
+                        kPlayerAccent);
+
+    // 谁在打。联机时是自己的角色，单人时是跑图角色。
+    ht::CharacterId ch = ht::CharacterId::None;
+    if (_session != nullptr) {
+        ch = _session->myCharacter();
+    } else if (RunContext::hasRun()) {
+        ch = RunContext::run().character();
+    }
+    const ht::CharacterInfo* info = ht::characterInfo(ch);
+    const std::string displayName =
+        (info != nullptr) ? std::string(ht::characterName(ch)) : std::string("潜航者");
+
+    // 立绘先找战斗专用的 `<portrait>_battle`，没有再退回选人界面那张。
+    // 以后要换战斗立绘，按这个名字把图丢进 res/ 就行，不用动代码。
+    if (info != nullptr) {
+        std::string file = assetFile(info->portrait + "_battle");
+        if (file.empty()) {
+            file = assetFile(info->portrait);
+        }
+        if (!file.empty()) {
+            _player.portrait = Sprite::create(file);
+            if (_player.portrait != nullptr) {
+                const Size tex = _player.portrait->getContentSize();
+                if (tex.width > 0.0f && tex.height > 0.0f) {
+                    // 等比塞进立绘区，宁可两侧留空也不裁掉脸。
+                    _player.portrait->setScale(std::min(kPlayerW / tex.width,
+                                                        kPlayerArtH / tex.height));
+                }
+                _player.portrait->setPosition(
+                    Vec2(kPlayerW * 0.5f, kPlayerArtY + kPlayerArtH * 0.5f));
+                _player.root->addChild(_player.portrait, 1);
+            }
+        }
+    }
+
+    if (_player.portrait == nullptr) {
+        // 占位剪影：一个人形的轮廓，比空白框好读，也不会被误当成「渲染坏了」。
+        auto* ghost = DrawNode::create();
+        const float midY = kPlayerArtY + kPlayerArtH * 0.46f;
+        ghost->drawSolidCircle(Vec2(kPlayerW * 0.5f, midY + 38.0f), 30.0f, 0.0f, 36,
+                               Color4F(0.155f, 0.195f, 0.225f, 1.0f));
+        ghost->drawSolidRect(Vec2(kPlayerW * 0.5f - 48.0f, midY - 58.0f),
+                             Vec2(kPlayerW * 0.5f + 48.0f, midY + 6.0f),
+                             Color4F(0.125f, 0.162f, 0.19f, 1.0f));
+        _player.root->addChild(ghost, 1);
+
+        auto* tip = UIKit::label("立绘待导入", 15, Color3B(96, 112, 126));
+        tip->setPosition(Vec2(kPlayerW * 0.5f, kPlayerArtY + 16.0f));
+        _player.root->addChild(tip, 2);
+    }
+
+    _player.nameLabel = UIKit::label(displayName, 20, Theme::kTextPrimary);
+    _player.nameLabel->setPosition(Vec2(kPlayerW * 0.5f, 21.0f));
+    _player.root->addChild(_player.nameLabel, 3);
+
+    // 血条：挂在框的正上方，宽度和框一样。数字压在条中间，
+    // 字号压到 16 —— 条本身只有 16 高，再大就出框了。
+    _player.bar = DrawNode::create();
+    _player.bar->setPosition(Vec2(0.0f, kPlayerH + kPlayerBarGap));
+    _player.root->addChild(_player.bar, 4);
+
+    _player.hpText = UIKit::label("", 16, Color3B(238, 242, 248));
+    _player.hpText->enableOutline(Color4B(6, 9, 12, 230), 2);
+    _player.hpText->setPosition(
+        Vec2(kPlayerW * 0.5f, kPlayerH + kPlayerBarGap + kPlayerBarH * 0.5f));
+    _player.root->addChild(_player.hpText, 5);
+
+    // 受击泛红的那一层。只覆盖框本身，不盖血条 —— 血条正在掉，
+    // 这一瞬间恰恰是最该看清的数字。
+    _player.flash = LayerColor::create(Color4B(226, 62, 58, 0), kPlayerW, kPlayerH);
+    _player.flash->setVisible(false);
+    _player.root->addChild(_player.flash, 6);
+
+    refreshPlayerBar();
+}
+
+void BattleScene::refreshPlayerBar() {
+    if (_player.bar == nullptr) {
+        return;
+    }
+    _player.bar->clear();
+
+    const int hp = _battle->playerHp(_myIndex);
+    const int maxHp = _battle->playerMaxHp(_myIndex);
+    const float ratio = (maxHp > 0)
+        ? std::min(1.0f, std::max(0.0f,
+                                  static_cast<float>(hp) / static_cast<float>(maxHp)))
+        : 0.0f;
+
+    _player.bar->drawSolidRect(Vec2(0.0f, 0.0f), Vec2(kPlayerW, kPlayerBarH),
+                               Color4F(0.05f, 0.06f, 0.07f, 1.0f));
+
+    if (ratio > 0.0f) {
+        // 三成以下转红。这不是装饰：扫一眼颜色就知道还撑得住几回合，
+        // 比读「23 / 80」快得多。
+        const Color4F fill = (ratio <= 0.3f) ? Color4F(0.87f, 0.34f, 0.30f, 1.0f)
+                                             : kPlayerAccent;
+        _player.bar->drawSolidRect(Vec2(0.0f, 0.0f), Vec2(kPlayerW * ratio, kPlayerBarH), fill);
+    }
+
+    _player.bar->drawRect(Vec2(0.0f, 0.0f), Vec2(kPlayerW, kPlayerBarH),
+                          Color4F(0.30f, 0.37f, 0.40f, 1.0f));
+
+    if (_player.hpText != nullptr) {
+        _player.hpText->setString(StringUtils::format("%d / %d", hp, maxHp));
+    }
+}
+
+void BattleScene::flashPlayer(float delay) {
+    if (_player.flash == nullptr) {
+        return;
+    }
+    Node* flash = _player.flash;
+    // 只闪一下。原来是一段双峰（亮-灭-亮-灭），本意是「连续两下命中能看出是两下」，
+    // 但一次伤害也只闪两下，读起来像系统出了两次事。现在一下伤害一次闪。
+    //
+    // 仍然先停掉上一段再从头闪：多段伤害是逐段调进来的，停掉保证每段各闪一次，
+    // 而不是几段叠成一片常亮。
+    flash->stopAllActions();
+    flash->setOpacity(0);
+    flash->runAction(Sequence::create(
+        DelayTime::create(delay),
+        Show::create(),
+        FadeTo::create(0.06f, 185),
+        FadeTo::create(0.18f, 0),
+        Hide::create(),
+        nullptr));
+}
+
+void BattleScene::flashFoe(int index, float delay) {
+    if (index < 0 || index >= static_cast<int>(_foeViews.size())) {
+        return;
+    }
+    Node* flash = _foeViews[index].flash;
+    if (flash == nullptr) {
+        return;
+    }
+    flash->stopAllActions();
+    flash->setOpacity(0);
+    flash->runAction(Sequence::create(
+        DelayTime::create(delay),
+        Show::create(),
+        FadeTo::create(0.06f, 200),
+        FadeTo::create(0.16f, 0),
+        Hide::create(),
+        nullptr));
 }
 
 Node* BattleScene::createCardNode(const ht::CardDef& card, int index) {
@@ -519,9 +723,7 @@ void BattleScene::applyTargetingVisuals() {
 }
 
 void BattleScene::refreshStatus() {
-    _hpLabel->setString(StringUtils::format("HP %d / %d",
-                                            _battle->playerHp(_myIndex),
-                                            _battle->playerMaxHp(_myIndex)));
+    refreshPlayerBar();
     _blockLabel->setString(StringUtils::format("护盾 %d", _battle->playerBlock(_myIndex)));
     _energyLabel->setString(StringUtils::format("能量 %d / %d",
                                                 _battle->energy(_myIndex),
@@ -1210,6 +1412,18 @@ void BattleScene::playEvents() {
                 AudioManager::playDamage();
                 floatText(ev.text, at, Color3B(238, 118, 118), delay, ax);
                 ++(*slot);
+                // 真掉了血才闪。被护盾全挡下时这条事件照样会发（value = 0），
+                // 那时候框也跟着闪，玩家会以为护盾没挡住。
+                // 联机时队友挨打不能闪我的框 —— 那是他的血。
+                if (ev.value > 0) {
+                    if (onPlayer) {
+                        if (!isAlly) {
+                            flashPlayer(delay);
+                        }
+                    } else {
+                        flashFoe(ev.target, delay);
+                    }
+                }
                 break;
             case ht::EventType::Block:
                 AudioManager::playBlock();

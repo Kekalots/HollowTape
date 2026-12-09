@@ -341,14 +341,23 @@ std::string describe(const ht::CardDef& card) {
                 text += "护盾\n= 目标失衡值\n";
                 break;
             case ht::EffectKind::EnergyPerHalfStaggered:
-                // 「过半敌数」四个字是这张牌的全部：它数的是场面，不是条长。
-                text += "回能 = 过半敌数\n";
+                // 「失衡」两个字必须写出来。原来只写「过半敌数」，
+                // 玩家会以为过半的是血量或者回合数 —— 它数的是**条**，不是场面血量。
+                //
+                // 分成两行是因为「= 失衡过半敌人数」有七个字，一行塞进 138 宽的
+                // 卡面里会被整块缩到 0.94，读起来比邻座的字小一号。
+                text += "回能\n= 失衡过半敌人数\n";
                 if (e.amount > 0) {
-                    text += StringUtils::format("+%d\n", e.amount);
+                    // 升级那 1 点是「白送的一只」，写「额外」比单写「+1」清楚。
+                    text += StringUtils::format("额外 +%d\n", e.amount);
                 }
                 break;
             case ht::EffectKind::DamagePerStaggerCardPlayed:
-                text += StringUtils::format("伤害\n= 失衡牌数 ×%d\n", e.amount);
+                // 「已打出的」是这张牌最容易被读错的地方：不写它，
+                // 「失衡牌数」会被当成目标身上还剩几条失衡，而这数的是**本场打出过的张数**。
+                //
+                // 拆成三行，每行都在六个字以内，卡面正文能保持原字号不缩。
+                text += StringUtils::format("伤害\n= 已打出的\n失衡牌数 ×%d\n", e.amount);
                 break;
             case ht::EffectKind::ReduceStagger:
                 // 写「全体」：这张牌扫全场，不选目标。

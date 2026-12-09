@@ -72,11 +72,19 @@ AppDelegate::AppDelegate()
 {
 }
 
-AppDelegate::~AppDelegate() 
+AppDelegate::~AppDelegate()
 {
-#if USE_AUDIO_ENGINE
-    AudioEngine::end();
-#endif
+    // 这里**不能**再调 AudioEngine::end()。
+    //
+    // AppDelegate 是 _tWinMain 里的一个局部对象，它析构时 Application::run() 已经返回，
+    // 而 run() 末尾的 director->mainLoop() 已经把 Director 整个 purge 掉了 ——
+    // Scheduler 被释放、Director 单例置空。AudioEngineImpl 的析构里有一句
+    // `_scheduler->unschedule(update, this)`，此时读的就是一块已释放的内存
+    // （调试器里 _hashForTimers 是 0xDDDDDDDD），表现为 CCScheduler.cpp 里
+    // HASH_FIND_PTR 那一行的读取访问冲突。
+    //
+    // 真正的关闭点挪到了 Director 的 EVENT_RESET 上（见 applicationDidFinishLaunching）：
+    // 那个事件是 reset() 里发的，发完之后才 unscheduleAll、才释放 Scheduler。
 }
 
 // if you want a different context, modify the value of glContextAttrs
@@ -99,6 +107,22 @@ static int register_all_packages()
 bool AppDelegate::applicationDidFinishLaunching() {
     // initialize director
     auto director = Director::getInstance();
+
+#if USE_AUDIO_ENGINE
+    // 音频引擎必须在 Director 重置的那一刻关掉。
+    //
+    // 关窗口的顺序是：Application::run() 末尾 → director->end() → mainLoop() →
+    // purgeDirector() → reset()（发 EVENT_RESET、unscheduleAll、释放 Scheduler）
+    // → ~Director（释放 Scheduler）。而 AppDelegate 是 main 里的局部对象，
+    // 要等 run() 返回之后才析构 —— 也就是在 Scheduler 已经被 free 之后。
+    //
+    // 所以挂在这个事件上：它是 reset() 里第一个发出去的，此时 Scheduler 还活着，
+    // ~AudioEngineImpl 里那句 unschedule 才是安全的。
+    auto* resetAudio = EventListenerCustom::create(
+        Director::EVENT_RESET, [](EventCustom*) { AudioEngine::end(); });
+    director->getEventDispatcher()->addEventListenerWithFixedPriority(resetAudio, -1);
+#endif
+
     auto glview = director->getOpenGLView();
     if(!glview) {
         g_windowedSize = cocos2d::Size(designResolutionSize.width * kWindowScale,
