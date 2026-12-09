@@ -26,6 +26,11 @@ UserSettings/
 cocos2d/
 publish/
 
+# ---- 手工打的试玩包 ----
+# release/ 里的 zip 是故意提交的（README「直接下载试玩」的落点），不要当产物清掉。
+# 换包时直接覆盖同名文件，历史里会留旧版本，所以别频繁重传大的东西。
+release/*.pdb
+
 # ---- 系统 ----
 Thumbs.db
 Desktop.ini
