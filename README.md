@@ -10,12 +10,13 @@
 
 ## 直接下载试玩
 
-`release/HollowTape-win32-coop-demo.zip`（约 43 MB）是打好的可执行包，
+`release/HollowTape-win32-coop-demo.zip`（约 40 MB）是打好的可执行包，
 **不用装编译环境**：解压 → 双击里面的 `HollowTape.exe` 就能玩，单人流程和
-双人联机都在同一个 exe 里。
+双人联机都在同一个 exe 里。包里附了一份 `运行说明.txt`，写清了开法、运行库、
+双开和局域网联机的步骤。
 
-- 这是 Debug 构建，需要 **VC++ 2022 运行库**（装过 Visual Studio 的机器都有；
-  没有的话装一个 [VC++ 2015-2022 Redistributable](https://aka.ms/vs/17/release/vc_redist.x86.exe)）
+- 这是 **Release 构建**：只需要 **VC++ 2015-2022 运行库（x86）**，Win10 / 11 上多数
+  机器已经有了；缺的话装一个 [vc_redist.x86.exe](https://aka.ms/vs/17/release/vc_redist.x86.exe)
 - 资源（图片、字体、音频）在 `Resources/` 里跟着 exe 走，**单独把 exe 挪出去会起不来**
 - 双开演示联机：`HollowTape.exe` **连点两次**开两个窗口，一个点「创建联机房间」、
   另一个点「加入联机房间」（默认连本机），轮流操作即可（细节见下面的「双人联机」）
