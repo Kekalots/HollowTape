@@ -7,6 +7,7 @@
 #include "ui/DeckList.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
+#include "audio/AudioManager.h"
 
 #include "core/CharacterTable.h"
 #include "core/MapData.h"
@@ -675,6 +676,11 @@ void EventScene::choose(int optionIndex) {
     if (!outcome.ok) {
         setHint(outcome.message, Color3B(168, 140, 130));
         return;
+    }
+
+    // 两处治疗选项（掬一口 / 接满水囊）共用这一个结算出口。
+    if (opt.action == ht::EventAction::Heal || opt.action == ht::EventAction::PayHeal) {
+        AudioManager::playHeal();
     }
 
     finish(outcome.message, Color3B(150, 220, 180));

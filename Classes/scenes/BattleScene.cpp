@@ -1462,6 +1462,14 @@ void BattleScene::playEvents() {
                 floatText("消散", at, Color3B(196, 150, 230), delay, ax);
                 ++(*slot);
                 break;
+            // 抽牌和回血只出声、不飘字：张数和血量在手牌区、血条上都能看见，
+            // 再飘一行只会压住刚抽上来的牌。
+            case ht::EventType::Draw:
+                AudioManager::playDraw();
+                break;
+            case ht::EventType::Heal:
+                AudioManager::playHeal();
+                break;
             default:
                 break;
         }

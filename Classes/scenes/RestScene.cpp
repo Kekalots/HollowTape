@@ -6,6 +6,7 @@
 #include "ui/CardView.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
+#include "audio/AudioManager.h"
 
 #include "core/CardTable.h"
 #include "core/MapData.h"
@@ -246,6 +247,7 @@ void RestScene::chooseRest() {
     const int healed = run.hp() - before;
 
     if (healed > 0) {
+        AudioManager::playHeal();
         finish(StringUtils::format("生命恢复 %d　·　继续下潜", healed),
                Color3B(150, 220, 180));
     } else {
