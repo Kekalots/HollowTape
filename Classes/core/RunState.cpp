@@ -212,17 +212,18 @@ std::vector<std::string> coopStarterDeck(CharacterId ch) {
 
     std::vector<std::string> deck{ attack, attack, defend, defend };
 
-    // 剩下的每一种牌各一张。从单人起始牌组里按顺序去重拿，
-    // 而不是在这里再抄一份清单 —— 单人配比改动时这边自动跟着变。
-    const RunState standard = RunState::newRun(0u, ch);
-    for (const std::string& id : standard.deck()) {
-        if (id == attack || id == defend) {
-            continue;
+    // C 级只给这四张（攻 6 ×2、防 5 ×2），再往上一张不发。
+    //
+    // 上面三档各给一张：联机只有一场战斗，没有第二场、没有奖励牌，
+    // 还按单人的「每种给一张」配的话，玩家打完都摸不到自己的 A 级和 S 级牌。
+    // 这一关的意义本来就是「一场看完整套牌」，所以把卡池敞开给。
+    //
+    // 直接查卡池而不抄清单：牌子增删、品质调整，这里自动跟着变。
+    const Rarity tiers[] = { Rarity::Uncommon, Rarity::Rare, Rarity::Legendary };
+    for (Rarity tier : tiers) {
+        for (const std::string& id : cardsOfRarity(tier, ch)) {
+            deck.push_back(id);
         }
-        if (std::find(deck.begin(), deck.end(), id) != deck.end()) {
-            continue;
-        }
-        deck.push_back(id);
     }
     return deck;
 }

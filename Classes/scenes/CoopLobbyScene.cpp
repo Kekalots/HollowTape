@@ -260,8 +260,8 @@ void CoopLobbyScene::onStartClicked() {
 
     // 双方起始血量 / 牌组 / 遗物都从同一份角色配置里取，
     // 保证大厅里看到的角色就是进战斗打的那一套。
-    // 牌组走 newCoopRun：联机是「基础攻防各两张 + 每种流派牌一张」的小牌组，
-    // 一上来就能摸到角色机制，而不是单人那套填充牌居多的 8 张。
+    // 牌组走 newCoopRun：C 级攻防各两张，B / A / S 三档每张各一张（共 15 张）。
+    // 联机只有这一场，整套流派全在手里，一场就能把角色的牌看全。
     ht::RunState host = ht::RunState::newCoopRun(0u, s->myCharacter());
     ht::RunState guest = ht::RunState::newCoopRun(0u, s->remoteCharacter());
 

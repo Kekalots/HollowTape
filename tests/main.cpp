@@ -3438,26 +3438,44 @@ void verifyCoop() {
             return n;
         };
 
-        const std::vector<std::string> ye = ht::coopStarterDeck(ht::CharacterId::Ye);
-        check(ye.size() == 5, "叶瞬光联机牌组 5 张");
-        check(count(ye, "quick_slash") == 2 && count(ye, "no_trace") == 2 &&
-                  count(ye, "cloud_art") == 1,
-              "叶瞬光：快剑×2 + 不留行×2 + 流云剑意×1");
+        // 联机牌组 = C 级攻防各 2 张（4 张）+ B / A / S 三档每张各一张。
+        // 直接按卡池核对，不写死清单 —— 牌子增删时这条断言跟着成立，
+        // 写的还是「每张都给了」这件事本身。
+        struct CoopExpect {
+            ht::CharacterId ch;
+            const char* atk;
+            const char* def;
+        };
+        const CoopExpect coopChars[] = {
+            { ht::CharacterId::Ye, "quick_slash", "no_trace" },
+            { ht::CharacterId::Liu, "liu_serve", "liu_busy" },
+            { ht::CharacterId::Wan, "wan_thorn", "wan_oath" },
+        };
+        const ht::Rarity coopTiers[] = { ht::Rarity::Uncommon, ht::Rarity::Rare,
+                                         ht::Rarity::Legendary };
+        for (const CoopExpect& expect : coopChars) {
+            const std::vector<std::string> deck = ht::coopStarterDeck(expect.ch);
+            check(deck.size() == 15, "联机牌组 15 张：C×4 + B×4 + A×4 + S×3");
+            check(count(deck, expect.atk) == 2 && count(deck, expect.def) == 2,
+                  "C 级只给基础攻防各两张");
 
-        const std::vector<std::string> liu = ht::coopStarterDeck(ht::CharacterId::Liu);
-        check(liu.size() == 5, "琉音联机牌组 5 张");
-        check(count(liu, "liu_serve") == 2 && count(liu, "liu_busy") == 2 &&
-                  count(liu, "liu_roshambo") == 1,
-              "琉音：很高兴为你服务×2 + 号码占线×2 + 猜拳把戏×1");
-
-        const std::vector<std::string> wan = ht::coopStarterDeck(ht::CharacterId::Wan);
-        check(wan.size() == 6, "挽昼联机牌组 6 张");
-        check(count(wan, "wan_thorn") == 2 && count(wan, "wan_oath") == 2 &&
-                  count(wan, "wan_banner") == 1 && count(wan, "wan_zeal") == 1,
-              "挽昼：斩棘×2 + 坚守之誓×2 + 执旌×1 + 不灭热忱×1");
+            int highTotal = 0;
+            bool eachOnce = true;
+            for (ht::Rarity tier : coopTiers) {
+                for (const std::string& id : ht::cardsOfRarity(tier, expect.ch)) {
+                    ++highTotal;
+                    if (count(deck, id) != 1) {
+                        eachOnce = false;
+                    }
+                }
+            }
+            check(eachOnce, "B / A / S 三档每一张都恰好给了一张");
+            check(deck.size() == 4u + static_cast<std::size_t>(highTotal),
+                  "除 C 级四张外没有多余的牌");
+        }
 
         const ht::RunState run = ht::RunState::newCoopRun(1u, ht::CharacterId::Wan);
-        check(run.deck().size() == 6, "newCoopRun 装的是联机牌组");
+        check(run.deck().size() == 15, "newCoopRun 装的是联机牌组");
         check(run.maxHp() == 80, "联机放大的是敌人血量，玩家还是 80");
         check(run.relics().size() == 1, "联机开局照样带角色音擎");
     }
