@@ -116,10 +116,13 @@ int main() {
     check(hostDead, "host detects guest disconnect");
     check(!host->error().empty(), "host has error text");
 
-    // 4) 连一个必然失败的端口 → Dead + 错误信息（连接拒绝，快速失败）。
+    // 4) 连一个必然失败的端口 → Dead + 错误信息。
+    // 等待窗口必须盖住 Socket::connect 的 5s 超时：本机装了 TUN/VPN 类适配器时
+    // （本机 IPv4 落在 100.64/10 的 CGNAT 段），loopback 上的拒绝不会立刻回来，
+    // 实测要 2s 甚至直接拖满 5s，原先给 3s 会误判成「连接没失败」。
     net::NetPeer* bad = net::NetPeer::join("127.0.0.1", 1);
     GuestDead gd{bad};
-    check(waitFor(&guestDead, &gd, 3000), "bad join fails");
+    check(waitFor(&guestDead, &gd, 9000), "bad join fails within connect timeout");
     check(!bad->error().empty(), "bad join sets error");
     delete bad;
 

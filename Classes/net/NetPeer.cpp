@@ -22,12 +22,15 @@ NetPeer::NetPeer(bool asHost, const std::string& host, int port)
 }
 
 NetPeer::~NetPeer() {
-    // 顺序很重要：先打断后台线程，再 join，最后才 close（避免与线程抢 fd）。
+    // 顺序：先打断后台线程，再 join，最后才允许对象消失。
+    // Windows 上 shutdown() 对阻塞中的 recv 不保证立即返回（实测返回 0 之后
+    // recv 仍卡住），必须 close 掉句柄才能把 recv 顶出来，所以 close 放在 join 之前。
+    // 前提：析构时没有别的线程还在调本对象，否则这里的 close 会与 send 抢 fd。
     _stopping.store(true);
     _listener.close();  // 解阻塞 accept（房主仍在等访客时）
-    _sock.shutdown();   // 解阻塞 recv
+    _sock.shutdown();   // 先让对端看到 FIN，能正常退回
+    _sock.close();      // 解阻塞 recv
     if (_thread.joinable()) _thread.join();
-    _sock.close();
     _listener.close();
 }
 
