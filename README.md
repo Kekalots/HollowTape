@@ -87,7 +87,7 @@ Classes/
   coop/      双人联机会话（不依赖引擎，可脱离图形环境测试）
   net/       跨平台 TCP 网络层（Socket / 消息信封 / 游戏协议）
   audio/     音频管理（AudioEngine 封装：五轨 BGM + 二十个音效，按事件分发）
-Resources/   图片、字体、音频（audio/bgm/*.ogg、audio/sfx/*.wav）
+Resources/   图片、字体、音频（audio/bgm/*.ogg、audio/sfx/*.ogg，只收 Ogg / MP3）
 tests/       不依赖引擎的自动化测试
 proj.win32/  Win32 入口与资源
 ```

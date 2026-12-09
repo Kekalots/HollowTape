@@ -18,17 +18,17 @@ Music by Blackvoid6 – https://blackvoid6.com/
 
 ## 音效
 
-以下素材为 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。为统一游戏中的听感，音效转为单声道 PCM WAV，并进行了裁切或电平调整。来自 Freesound 的剪辑使用页面公开的高质量预览音频。
+以下素材为 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)。为统一游戏中的听感，音效转为单声道 Ogg Vorbis（libvorbis，q5），并进行了裁切或电平调整。来自 Freesound 的剪辑使用页面公开的高质量预览音频。
 
 | 游戏文件 | 作者与原素材 | 来源 |
 |---|---|---|
-| `click.wav`、`ui_confirm.wav`、`ui_error.wav` | Kenney · `click_001`、`confirmation_003`、`error_002` | [Interface Sounds](https://kenney.nl/assets/interface-sounds) |
-| `card.wav`、`draw.wav`、`card_discard.wav`、`reward_coin.wav` | Kenney · `card-place-1`、`card-slide-2`、`card-shove-2`、`chip-lay-1` | [Casino Audio](https://kenney.nl/assets/casino-audio) |
-| `damage.wav`、`block.wav`、`enemy.wav`、`stagger_break.wav` | Kenney · `impactPunch_medium_000`、`impactMetal_light_001`、`impactSoft_heavy_000`、`impactMetal_heavy_001` | [Impact Sounds](https://kenney.nl/assets/impact-sounds) |
-| `heal.wav`、`relic.wav` | Kenney · `highUp`、`powerUp7` | [Digital Audio](https://kenney.nl/assets/digital-audio) |
-| `victory.wav`、`defeat.wav` | Kenney · `jingles_NES05`、`jingles_HIT09` | [Music Jingles](https://kenney.nl/assets/music-jingles) |
-| `cassette_start.wav` | hanasmusic · Cassetteplayer_Button_1_Click | [Freesound](https://freesound.org/people/hanasmusic/sounds/841396/) |
-| `ye_combo.wav` | PorkMuncher · swoosh.wav，截取其中一次挥击 | [Freesound](https://freesound.org/people/PorkMuncher/sounds/263595/) |
-| `liu_dial.wav` | cookies+policy · Rotary Dial 2 (W/Pause)，截取拨盘回弹 | [Freesound](https://freesound.org/people/cookies%2Bpolicy/sounds/556473/) |
-| `liu_hangup.wav` | cookies+policy · Rotary Phone Pick up and Hang up Hard，截取挂断段落 | [Freesound](https://freesound.org/people/cookies%2Bpolicy/sounds/556492/) |
-| `wan_ember.wav` | michael_grinnell · Electric zap.wav，叠加 Kenney · `impactPunch_heavy_001` 的低频部分 | [Freesound](https://freesound.org/people/michael_grinnell/sounds/512471/)、[Kenney Impact Sounds](https://kenney.nl/assets/impact-sounds) |
+| `click.ogg`、`ui_confirm.ogg`、`ui_error.ogg` | Kenney · `click_001`、`confirmation_003`、`error_002` | [Interface Sounds](https://kenney.nl/assets/interface-sounds) |
+| `card.ogg`、`draw.ogg`、`card_discard.ogg`、`reward_coin.ogg` | Kenney · `card-place-1`、`card-slide-2`、`card-shove-2`、`chip-lay-1` | [Casino Audio](https://kenney.nl/assets/casino-audio) |
+| `damage.ogg`、`block.ogg`、`enemy.ogg`、`stagger_break.ogg` | Kenney · `impactPunch_medium_000`、`impactMetal_light_001`、`impactSoft_heavy_000`、`impactMetal_heavy_001` | [Impact Sounds](https://kenney.nl/assets/impact-sounds) |
+| `heal.ogg`、`relic.ogg` | Kenney · `highUp`、`powerUp7` | [Digital Audio](https://kenney.nl/assets/digital-audio) |
+| `victory.ogg`、`defeat.ogg` | Kenney · `jingles_NES05`、`jingles_HIT09` | [Music Jingles](https://kenney.nl/assets/music-jingles) |
+| `cassette_start.ogg` | hanasmusic · Cassetteplayer_Button_1_Click | [Freesound](https://freesound.org/people/hanasmusic/sounds/841396/) |
+| `ye_combo.ogg` | PorkMuncher · swoosh.wav，截取其中一次挥击 | [Freesound](https://freesound.org/people/PorkMuncher/sounds/263595/) |
+| `liu_dial.ogg` | cookies+policy · Rotary Dial 2 (W/Pause)，截取拨盘回弹 | [Freesound](https://freesound.org/people/cookies%2Bpolicy/sounds/556473/) |
+| `liu_hangup.ogg` | cookies+policy · Rotary Phone Pick up and Hang up Hard，截取挂断段落 | [Freesound](https://freesound.org/people/cookies%2Bpolicy/sounds/556492/) |
+| `wan_ember.ogg` | michael_grinnell · Electric zap.wav，叠加 Kenney · `impactPunch_heavy_001` 的低频部分 | [Freesound](https://freesound.org/people/michael_grinnell/sounds/512471/)、[Kenney Impact Sounds](https://kenney.nl/assets/impact-sounds) |

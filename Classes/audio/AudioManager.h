@@ -1,8 +1,12 @@
 #pragma once
 
 // HollowTape 音频层：所有 BGM 和音效都从这里出，业务代码不直接碰 AudioEngine。
-// 正式素材位于 Resources/audio/bgm/（五首 Ogg 背景音乐）和 Resources/audio/sfx/（二十个 WAV 音效）。
+// 正式素材位于 Resources/audio/bgm/（五首 Ogg 背景音乐）和 Resources/audio/sfx/（二十个 Ogg 音效）。
 // 文件缺失时 play2d 返回 -1，静默失败，不会崩。
+//
+// 只收 Ogg / MP3：Win32 音频后端（AudioDecoderManager）只注册了这两种解码器，
+// WAV 会 createDecoder() == nullptr，播放线程直接跳出，表现是没声音且不报错。
+// 新素材若是 WAV，先转码：ffmpeg -i x.wav -c:a libvorbis -q:a 5 x.ogg
 namespace AudioManager {
 
 // 五首背景音乐，对应不同场景。
