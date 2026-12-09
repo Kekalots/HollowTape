@@ -8,6 +8,7 @@
 #include "ui/RelicBar.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
+#include "audio/AudioManager.h"
 
 #include "core/CardTable.h"
 #include "core/MapData.h"
@@ -105,6 +106,8 @@ bool ShopScene::init() {
     if (!Scene::init()) {
         return false;
     }
+
+    AudioManager::playBgm(AudioManager::Bgm::Shop);
 
     const Size visible = Director::getInstance()->getVisibleSize();
     const Vec2 origin = Director::getInstance()->getVisibleOrigin();

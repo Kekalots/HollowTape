@@ -6,6 +6,7 @@
 #include "scenes/RunContext.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
+#include "audio/AudioManager.h"
 
 #include "coop/CoopContext.h"
 
@@ -21,6 +22,8 @@ bool StartScene::init() {
     if (!Scene::init()) {
         return false;
     }
+
+    AudioManager::playBgm(AudioManager::Bgm::Menu);
 
     const Size visible = Director::getInstance()->getVisibleSize();
     const Vec2 origin = Director::getInstance()->getVisibleOrigin();
@@ -134,6 +137,7 @@ bool StartScene::init() {
         auto* startButton = UIKit::textButton("开始潜航", Size(324.0f, 66.0f), []() {
             // 先选人再开局。牌组、音擎、发牌池全都由角色决定，
             // 所以这里不能直接 beginNewRun —— 那是「先上车再决定上哪辆车」。
+            AudioManager::playCassetteStart();
             Director::getInstance()->replaceScene(CharacterSelectScene::createScene());
         }, UIKit::ButtonStyle::Primary);
         startButton->setPosition(Vec2(panelCenter, top - 233.0f));

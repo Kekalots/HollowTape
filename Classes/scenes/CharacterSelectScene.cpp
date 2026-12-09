@@ -6,6 +6,7 @@
 #include "ui/CardView.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
+#include "audio/AudioManager.h"
 
 #include "core/RelicTable.h"
 
@@ -152,6 +153,8 @@ bool CharacterSelectScene::init() {
     if (!Scene::init()) {
         return false;
     }
+
+    AudioManager::playBgm(AudioManager::Bgm::Menu);
 
     const Size visible = Director::getInstance()->getVisibleSize();
     const Vec2 origin = Director::getInstance()->getVisibleOrigin();

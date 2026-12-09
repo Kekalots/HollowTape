@@ -63,6 +63,8 @@ bool BattleScene::init(int nodeIndex) {
     }
 
     const ht::MapNode& node = nodes[nodeIndex];
+    AudioManager::playBgm(node.kind == ht::NodeKind::Boss ? AudioManager::Bgm::Boss
+                                                          : AudioManager::Bgm::Battle);
     _nodeIndex = nodeIndex;
     _depth = node.row + 1;   // 行号从 0 起，显示给人看的层数从 1 起
     _nodeName = node.name;
@@ -131,6 +133,7 @@ bool BattleScene::initCoop() {
     // 战斗本体由会话持有，这里只借指针；撤离/结束时由 CoopContext 统一释放。
     _battle = _session->battle();
     _myIndex = _session->myPlayerIndex();
+    AudioManager::playBgm(AudioManager::Bgm::Battle);
     _nodeName = "联机合作";
 
     buildFrame();
@@ -1005,6 +1008,14 @@ void BattleScene::cancelTargeting() {
 }
 
 void BattleScene::resolveCard(int handIndex, int target) {
+    // 先记住打的是哪张牌：出牌后手牌立即变化，之后再读就张冠李戴了。
+    std::string playedId;
+    ht::Keyword playedKeyword = ht::Keyword::None;
+    if (handIndex >= 0 && handIndex < static_cast<int>(_battle->hand(_myIndex).size())) {
+        playedId = _battle->hand(_myIndex)[handIndex].id;
+        playedKeyword = _battle->hand(_myIndex)[handIndex].keyword;
+    }
+
     if (_session != nullptr) {
         // 联机：动作由会话结算并转发给对端；不在自己回合则静默忽略。
         if (!_session->isMyTurn()) {
@@ -1012,10 +1023,25 @@ void BattleScene::resolveCard(int handIndex, int target) {
         }
         _session->playCard(handIndex, target);
     } else if (!_battle->playCard(handIndex, target)) {
+        AudioManager::playError();
         return;
     }
 
-    AudioManager::playCard();
+    // 出牌音效：三种流派各有专属音，基础牌用通用出牌音。
+    // 「拨打用户即刻停机」是琉音的招牌终结牌，单独配一个挂断音。
+    if (playedKeyword == ht::Keyword::Combo) {
+        AudioManager::playYeCombo();
+    } else if (playedKeyword == ht::Keyword::Ember) {
+        AudioManager::playWanEmber();
+    } else if (playedKeyword == ht::Keyword::Stagger) {
+        if (playedId == "liu_hangup") {
+            AudioManager::playLiuHangup();
+        } else {
+            AudioManager::playLiuDial();
+        }
+    } else {
+        AudioManager::playCard();
+    }
 
     // 打出去的那张牌往上飘一点再消失，比「原地蒸发」好读。
     if (handIndex >= 0 && handIndex < static_cast<int>(_cardNodes.size())) {
@@ -1075,6 +1101,7 @@ void BattleScene::onEndTurn() {
             } else {
                 _battle->endTurn();
             }
+            AudioManager::playCardDiscard();
             AudioManager::playEnemy();
             playEvents();
             refreshStatus();
@@ -1201,6 +1228,7 @@ void BattleScene::playEvents() {
                 ++(*slot);
                 break;
             case ht::EventType::Stunned:
+                AudioManager::playStaggerBreak();
                 // 事件自带文案（倒地 / 行动被打断 / 倒地 +1），
                 // 一件「续控」牌打出去要能看出是它把回合推后了，不能全飘同一句话。
                 floatText(ev.text.empty() ? std::string("失衡倒地") : ev.text, at,

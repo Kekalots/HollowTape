@@ -5,6 +5,7 @@
 #include "net/Socket.h"
 #include "ui/UIKit.h"
 #include "ui/Theme.h"
+#include "audio/AudioManager.h"
 
 #include "core/CharacterTable.h"
 #include "core/MapData.h"
@@ -59,6 +60,9 @@ bool CoopLobbyScene::init(bool isHost, const std::string& ip, int port) {
     if (!Scene::init()) {
         return false;
     }
+
+    AudioManager::playBgm(AudioManager::Bgm::Menu);
+
     _isHost = isHost;
     _ip = ip;
     _port = port;
