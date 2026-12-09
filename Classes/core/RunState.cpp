@@ -193,6 +193,47 @@ RunState RunState::newRun(std::uint32_t seed, CharacterId ch) {
     return run;
 }
 
+std::vector<std::string> coopStarterDeck(CharacterId ch) {
+    if (ch != CharacterId::Liu && ch != CharacterId::Wan) {
+        ch = CharacterId::Ye;
+    }
+
+    // 每个角色的「两张基础件」：一张伤害 6、一张护盾 5，都是 C 级。
+    // 数值一样、名字不同，所以这张小表只有 id 需要按角色分。
+    const char* attack = "quick_slash";
+    const char* defend = "no_trace";
+    if (ch == CharacterId::Liu) {
+        attack = "liu_serve";
+        defend = "liu_busy";
+    } else if (ch == CharacterId::Wan) {
+        attack = "wan_thorn";
+        defend = "wan_oath";
+    }
+
+    std::vector<std::string> deck{ attack, attack, defend, defend };
+
+    // 剩下的每一种牌各一张。从单人起始牌组里按顺序去重拿，
+    // 而不是在这里再抄一份清单 —— 单人配比改动时这边自动跟着变。
+    const RunState standard = RunState::newRun(0u, ch);
+    for (const std::string& id : standard.deck()) {
+        if (id == attack || id == defend) {
+            continue;
+        }
+        if (std::find(deck.begin(), deck.end(), id) != deck.end()) {
+            continue;
+        }
+        deck.push_back(id);
+    }
+    return deck;
+}
+
+RunState RunState::newCoopRun(std::uint32_t seed, CharacterId ch) {
+    // 血量、遗物、角色都走单人那条路：联机换的只有牌组。
+    RunState run = newRun(seed, ch);
+    run._deck = coopStarterDeck(run._char);
+    return run;
+}
+
 int RunState::nodeCount() const {
     return static_cast<int>(mapNodes().size());
 }

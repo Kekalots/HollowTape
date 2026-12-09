@@ -10,6 +10,9 @@ namespace {
 // 对端的玩家下标：host=0、guest=1，互为 1-自己。
 int remoteIndex(int mine) { return 1 - mine; }
 
+// 联机敌人血量倍数。两个人打，敌方血量按人头放大 —— 见 buildBattle。
+constexpr int kCoopHpScale = 2;
+
 } // namespace
 
 // —— BattleSetup 编解码 ——
@@ -346,10 +349,18 @@ void CoopSession::buildBattle(const BattleSetup& s) {
                                 buildRelicMods(s.guestRelics)};
     _battle.reset(new Battle(maxHps, decks, mods, s.seed));
 
+    // 敌人阵容来自节点表（联机用的是单人流程最后那只首领），双方各按同一份
+    // 数据在本机生成，所以这里不能有任何只在一端成立的随机。
+    //
+    // 血量 ×kCoopHpScale：两个人在打，输出是单人的两倍，血量不跟着放大
+    // 这首领还没抬手就被拆了。
+    //
+    // aoe = true：联机的敌人一动手就打两个人，各自用各自的护盾抵。
+    // 单人那三张图的数值是按「一次打一个」调的，所以这个开关只在联机这里打开。
     const MapNode& node = mapNodes()[s.nodeIndex];
     for (const FoeSpec& foe : node.foes) {
-        _battle->addEnemy(foe.name, foe.name, foe.hp, foe.attack, foe.guard, foe.cycle,
-                          foe.bar);
+        _battle->addEnemy(foe.name, foe.name, foe.hp * kCoopHpScale, foe.attack,
+                          foe.guard, foe.cycle, foe.bar, true);
     }
     _battle->startBattle();
     _phase = Phase::Playing;

@@ -3425,8 +3425,58 @@ void verifyCoop() {
         check(enemiesSame, "敌人血量与意图目标逐字段一致");
     }
 
+    // 5. 联机起始牌组：两张基础攻（伤害 6）+ 两张基础防（护盾 5）
+    //    + 该角色其余每一种牌各一张。
+    {
+        auto count = [](const std::vector<std::string>& deck, const std::string& id) {
+            int n = 0;
+            for (const std::string& s : deck) {
+                if (s == id) {
+                    ++n;
+                }
+            }
+            return n;
+        };
+
+        const std::vector<std::string> ye = ht::coopStarterDeck(ht::CharacterId::Ye);
+        check(ye.size() == 5, "叶瞬光联机牌组 5 张");
+        check(count(ye, "quick_slash") == 2 && count(ye, "no_trace") == 2 &&
+                  count(ye, "cloud_art") == 1,
+              "叶瞬光：快剑×2 + 不留行×2 + 流云剑意×1");
+
+        const std::vector<std::string> liu = ht::coopStarterDeck(ht::CharacterId::Liu);
+        check(liu.size() == 5, "琉音联机牌组 5 张");
+        check(count(liu, "liu_serve") == 2 && count(liu, "liu_busy") == 2 &&
+                  count(liu, "liu_roshambo") == 1,
+              "琉音：很高兴为你服务×2 + 号码占线×2 + 猜拳把戏×1");
+
+        const std::vector<std::string> wan = ht::coopStarterDeck(ht::CharacterId::Wan);
+        check(wan.size() == 6, "挽昼联机牌组 6 张");
+        check(count(wan, "wan_thorn") == 2 && count(wan, "wan_oath") == 2 &&
+                  count(wan, "wan_banner") == 1 && count(wan, "wan_zeal") == 1,
+              "挽昼：斩棘×2 + 坚守之誓×2 + 执旌×1 + 不灭热忱×1");
+
+        const ht::RunState run = ht::RunState::newCoopRun(1u, ht::CharacterId::Wan);
+        check(run.deck().size() == 6, "newCoopRun 装的是联机牌组");
+        check(run.maxHp() == 80, "联机放大的是敌人血量，玩家还是 80");
+        check(run.relics().size() == 1, "联机开局照样带角色音擎");
+    }
+
+    // 6. 联机关卡的对手是单人流程最后那只首领。
+    {
+        const int boss = ht::finalBossNode();
+        check(boss >= 0 && boss < static_cast<int>(ht::mapNodes().size()),
+              "能找到最终首领节点");
+        if (boss >= 0 && boss < static_cast<int>(ht::mapNodes().size())) {
+            const ht::MapNode& node = ht::mapNodes()[boss];
+            check(node.kind == ht::NodeKind::Boss, "最深的那一层是首领节点");
+            check(!node.foes.empty(), "首领节点带敌人阵容");
+            check(node.foes[0].name == "以骸之核", "联机关卡的对手是以骸之核");
+        }
+    }
+
     std::printf("%s\n\n", gFailures == before
-                              ? "  [PASS] 双人合作：同时回合、全体攻击、选目标、确定性"
+                              ? "  [PASS] 双人合作：同时回合、全体攻击、选目标、确定性、联机牌组"
                               : "  [FAIL] 双人合作逻辑有问题");
 }
 

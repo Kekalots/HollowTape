@@ -19,6 +19,13 @@ public:
     // 也不要一套没有主人的牌，否则奖励池、专属遗物、敌人资源条都查不到归属。
     static RunState newRun(std::uint32_t seed, CharacterId ch = CharacterId::None);
 
+    // 联机合作开局。血量、遗物、角色与单人一致，只有牌组换成 coopStarterDeck()。
+    //
+    // 单独一个入口而不是给 newRun 加个 bool：单人那套 8 张的配比是调过的，
+    // 联机要的是「一上来就能打出角色机制」的小牌组，两者的取舍理由完全不同，
+    // 混在一个函数里迟早会有人顺手改一边、坏另一边。
+    static RunState newCoopRun(std::uint32_t seed, CharacterId ch = CharacterId::None);
+
     // 这一局玩的是谁。奖励池和商店靠它决定从哪套牌里发，
     // 战斗里的资源条靠 focusOfDeck(deck) —— 两者不该互相代替。
     CharacterId character() const { return _char; }
@@ -144,5 +151,14 @@ private:
     std::vector<std::string> _deck;
     std::vector<std::string> _relics;
 };
+
+// 联机合作的起始牌组：基础攻击（伤害 6）×2 + 基础防御（护盾 5）×2，
+// 再加上该角色起始牌组里其余每一种牌各一张。
+//
+// 「其余每一种」是从 RunState::newRun 的牌组里去重得到的，不另写一份表 ——
+// 以后调单人的起始配比，联机这边自动跟着变，不会出现两处对不上。
+// 三个角色各自的基础件名字不同（快剑/不留痕、很高兴为你服务/号码占线、
+// 斩棘/坚守之誓），数值完全一样，所以只有 id 需要按角色分。
+std::vector<std::string> coopStarterDeck(CharacterId ch);
 
 }

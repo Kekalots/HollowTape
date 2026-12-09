@@ -309,6 +309,24 @@ int mapDeepestNode() {
     return deepest;
 }
 
+int finalBossNode() {
+    // 取 row 最大的那个首领。三张图各有自己的首领，最深的那只才是「最后一战」。
+    // 用 row 而不是数组下标：首领节点在表里的位置跟着地图排版走，不是语义。
+    const std::vector<MapNode>& nodes = mapNodes();
+    int best = -1;
+    int bestRow = -1;
+    for (int i = 0; i < static_cast<int>(nodes.size()); ++i) {
+        if (nodes[i].kind != NodeKind::Boss) {
+            continue;
+        }
+        if (nodes[i].row > bestRow) {
+            bestRow = nodes[i].row;
+            best = i;
+        }
+    }
+    return best;
+}
+
 const char* MapNode::kindLabel() const {
     switch (kind) {
         case NodeKind::Rest:    return "整备";

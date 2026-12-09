@@ -23,9 +23,17 @@ namespace {
 // 例如 "192.168.1.20"。端口用 CoopContext::kCoopPort。
 const char* kDefaultHostIp = "127.0.0.1";
 
-// 挑一个会进战斗的节点当敌人阵容。双方地图表一致，用下标就能对齐。
-int firstCombatNode() {
+// 联机关卡的对手阵容：单人流程最后那只首领（见 MapData::finalBossNode）。
+// 双方地图表一致，拿同一个下标各自生成敌人，所以下标就是同步的一部分。
+int stageNode() {
+    const int boss = ht::finalBossNode();
     const std::vector<ht::MapNode>& nodes = ht::mapNodes();
+    if (boss >= 0 && boss < static_cast<int>(nodes.size()) && !nodes[boss].foes.empty()) {
+        return boss;
+    }
+
+    // 兜底：万一张图里一个首领都没有，退回第一个带敌人的战斗节点。
+    // 宁可打错一只怪，也不要开局就拿到一个越界下标。
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         if (nodes[i].isCombat() && !nodes[i].foes.empty()) {
             return static_cast<int>(i);
@@ -250,14 +258,16 @@ void CoopLobbyScene::onStartClicked() {
         return;
     }
 
-    // 双方起始血量 / 牌组 / 遗物都从同一份角色配置（RunState::newRun）里取，
+    // 双方起始血量 / 牌组 / 遗物都从同一份角色配置里取，
     // 保证大厅里看到的角色就是进战斗打的那一套。
-    ht::RunState host = ht::RunState::newRun(0u, s->myCharacter());
-    ht::RunState guest = ht::RunState::newRun(0u, s->remoteCharacter());
+    // 牌组走 newCoopRun：联机是「基础攻防各两张 + 每种流派牌一张」的小牌组，
+    // 一上来就能摸到角色机制，而不是单人那套填充牌居多的 8 张。
+    ht::RunState host = ht::RunState::newCoopRun(0u, s->myCharacter());
+    ht::RunState guest = ht::RunState::newCoopRun(0u, s->remoteCharacter());
 
     ht::coop::BattleSetup setup;
     setup.seed = static_cast<std::uint32_t>(std::time(nullptr));
-    setup.nodeIndex = firstCombatNode();
+    setup.nodeIndex = stageNode();
     setup.hostMaxHp = host.maxHp();
     setup.hostDeck = host.deck();
     setup.hostRelics = host.relics();
