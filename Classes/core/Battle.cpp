@@ -825,27 +825,37 @@ void Battle::endTurn(int playerIndex) {
         return;
     }
     // 已经收过手的人再点一次「结束回合」不该有任何副作用 ——
-    // 否则手牌会被重复塞进弃牌堆，牌数越打越多。
+    // 否则全员收手那一刻会把他的手牌再弃一遍，牌数越打越多。
     if (_endedThisRound[actor]) {
         return;
     }
 
     _activePlayer = actor;
-    PlayerState& cur = _players[_activePlayer];
-
-    // 手牌全部进弃牌堆。
-    for (const CardDef& card : cur.hand) {
-        cur.discardPile.push_back(card);
-    }
-    cur.hand.clear();
-
     _endedThisRound[actor] = 1;
 
+    // 手牌这里先不动。
+    //
+    // 旧写法是「自己一收手就把手牌塞进弃牌堆」。单机看不出来 —— 一个人结束就是
+    // 全员结束，同一帧里立刻又把新牌抽回手上。双人时不一样：「我结束了、队友还在
+    // 打」可能有几秒，那几秒里我这半边的牌会整片消失，看起来像误操作。
+    // 所以清手牌挪到全员收手那一刻（下面），这段时间手牌留在手上，由视图压暗。
+    //
     // 还有人没收手：让他继续出牌，敌人不动。
     for (int i = 0; i < static_cast<int>(_endedThisRound.size()); ++i) {
         if (_players[i].hp > 0 && !_endedThisRound[i]) {
             return;
         }
+    }
+
+    // 全员收手，这一轮才真正收尾：所有手牌一次性进弃牌堆。
+    // 放在这里而不是各人收手时立刻清，理由见上；单机只有一个玩家，
+    // 一个玩家结束就是全员结束，弃牌时机与旧版逐字节一致。
+    // 死人的手牌也一起弃掉：没人会再抽它，留着只会让弃牌堆计数越算越糊涂。
+    for (PlayerState& pl : _players) {
+        for (const CardDef& card : pl.hand) {
+            pl.discardPile.push_back(card);
+        }
+        pl.hand.clear();
     }
 
     // 狮耶在敌人行动之前结算。放在 resolveEnemies 之前不是为了赶时间，

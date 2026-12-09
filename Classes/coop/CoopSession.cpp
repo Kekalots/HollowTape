@@ -178,6 +178,7 @@ void CoopSession::onHello(const Message& msg) {
     if (_phase == Phase::Waiting) {
         _phase = Phase::Connected;
     }
+    announceMyState();
 }
 
 void CoopSession::onHelloAck(const Message& msg) {
@@ -192,6 +193,28 @@ void CoopSession::onHelloAck(const Message& msg) {
     }
     if (_phase == Phase::Waiting) {
         _phase = Phase::Connected;
+    }
+    announceMyState();
+}
+
+void CoopSession::announceMyState() {
+    // 大厅的顺序不是「先连上再操作」：房主开完房就挑角色，对手往往还没进来；
+    // 访客那边建连也是异步的，刚点完「加入」界面就已经能按了。
+    // 这两种情况下 pickCharacter / setReady 的广播被 connected() 挡在门外，
+    // 消息根本没发出去 —— 于是对端一直显示「未选角色 · 未准备」。
+    // 「有时对有时错」正是因为看谁手快：等连上之后再点的就没问题。
+    //
+    // 握手成功这一刻把已经定下来的状态补发一遍，代价是两条极小的消息。
+    if (_myChar != CharacterId::None) {
+        _peer->send(net::makeCharacterPick(static_cast<int>(_myChar)));
+    }
+    if (_myReady) {
+        _peer->send(net::makeReady());
+        // setReady() 在 Waiting 阶段不会把相位推到 Ready（那时候还没连上），
+        // 补发时一并补上，否则开局条件里的 iAmReady 虽然为真，相位却还停在 Connected。
+        if (_phase == Phase::Connected) {
+            _phase = Phase::Ready;
+        }
     }
 }
 
@@ -308,7 +331,7 @@ void CoopSession::leave() {
 
 bool CoopSession::isMyTurn() const {
     // 双人回合模型是「同时」：没有「轮到谁」，只有「我这一轮收手了没有」。
-    // 活着、还没点结束回合，就随时可以出牌 —— 和对手出没出过牌无关。
+    // 活着、还没点结束回合，就随时可以出牌 —— 和队友出没出过牌无关。
     if (!_battle || _phase != Phase::Playing) {
         return false;
     }

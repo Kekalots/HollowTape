@@ -121,6 +121,9 @@ private:
     cocos2d::Label* _resultLabel = nullptr;
     cocos2d::Label* _resultSubLabel = nullptr;
     cocos2d::Node* _retreatButton = nullptr;
+    // 结束回合。联机时自己收手后要改成「等待队友…」——不然按钮还在那儿摆着，
+    // 玩家会反复点，只能从「牌全灰了」猜出自己已经结束过了。
+    cocos2d::Node* _endTurnButton = nullptr;
     // 联机时显示对方 HP / 状态的一行字。
     cocos2d::Label* _allyLabel = nullptr;
 

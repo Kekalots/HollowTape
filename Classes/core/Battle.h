@@ -160,11 +160,13 @@ public:
     // targetIndex 对 AoE 卡和纯防御卡无效，传任意值即可（习惯传 -1）。
     bool playCard(int handIndex, int targetIndex, int playerIndex = -1);
 
-    // 结束某个玩家的回合：手牌进弃牌堆，标记「这一轮我收手了」。
-    // 全员都收手时才结算敌人行动并推进回合；还有人没收手就直接返回。
+    // 结束某个玩家的回合：标记「这一轮我收手了」。
+    // 手牌先留在手上（视图把它压暗，读作「这些牌已经打不出去了」），
+    // 全员都收手时才一次性进弃牌堆、结算敌人行动并推进回合；
+    // 还有人没收手就直接返回，敌人不动。
     void endTurn(int playerIndex = -1);
 
-    // 这一轮该玩家是否已经结束回合。视图用它决定「还能不能出牌」。
+    // 这一轮该玩家是否已经结束回合。视图用它决定「还能不能出牌」和「手牌要不要压暗」。
     bool hasEndedTurn(int playerIndex = 0) const;
 
     bool over() const;

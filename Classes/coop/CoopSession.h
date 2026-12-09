@@ -113,6 +113,10 @@ private:
     void buildBattle(const BattleSetup& setup);
     void checkBattleOver();
 
+    // 握手刚完成：把「连上之前就已经定下来的」本地状态补发一次。
+    // 大厅里房主常常在对手还没连上时就选好角色、点了准备，那时候发不出去。
+    void announceMyState();
+
     Role _role;
     Phase _phase = Phase::Waiting;
     bool _failed = false;

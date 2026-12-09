@@ -23,7 +23,7 @@ namespace {
 // 例如 "192.168.1.20"。端口用 CoopContext::kCoopPort。
 const char* kDefaultHostIp = "127.0.0.1";
 
-// 挑一个会进战斗的节点当对手阵容。双方地图表一致，用下标就能对齐。
+// 挑一个会进战斗的节点当敌人阵容。双方地图表一致，用下标就能对齐。
 int firstCombatNode() {
     const std::vector<ht::MapNode>& nodes = ht::mapNodes();
     for (std::size_t i = 0; i < nodes.size(); ++i) {
@@ -96,7 +96,7 @@ void CoopLobbyScene::buildUI() {
     _statusLabel->setPosition(Vec2(center.x, center.y + 148.0f));
     addChild(_statusLabel);
 
-    // 房主把自己的局域网 IP 亮出来，对手照着写进 host_ip.txt 即可加入。
+    // 房主把自己的局域网 IP 亮出来，队友照着写进 host_ip.txt 即可加入。
     if (_isHost) {
         std::string myIp = net::getLocalIPv4();
         if (myIp.empty()) {
@@ -187,17 +187,17 @@ void CoopLobbyScene::update(float dt) {
     const bool connected = (s->phase() == ht::coop::CoopSession::Phase::Connected ||
                             s->phase() == ht::coop::CoopSession::Phase::Ready);
     if (s->phase() == ht::coop::CoopSession::Phase::Waiting) {
-        _statusLabel->setString(_isHost ? "房间已创建　·　等待对手加入…"
-                                        : "正在连接对手…");
+        _statusLabel->setString(_isHost ? "房间已创建　·　等待队友加入…"
+                                        : "正在连接队友…");
         _statusLabel->setColor(Color3B(148, 200, 208));
     } else if (connected) {
-        _statusLabel->setString("对手已连接　·　请选择角色");
+        _statusLabel->setString("队友已连接　·　请选择角色");
         _statusLabel->setColor(Color3B(150, 232, 190));
     }
 
-    // 对手的角色与准备状态。
+    // 队友的角色与准备状态。
     if (connected) {
-        std::string peer = "对手　·　";
+        std::string peer = "队友　·　";
         peer += (s->remoteCharacter() != ht::CharacterId::None)
                     ? ht::characterName(s->remoteCharacter())
                     : "未选角色";

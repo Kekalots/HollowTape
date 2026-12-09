@@ -193,7 +193,7 @@ void BattleScene::update(float dt) {
     _session->update();
 
     if (_session->failed()) {
-        // 对手断开。直接判负并回主界面。
+        // 队友断开。直接判负并回主界面。
         _ended = true;
         _resultLabel->setString("连接中断");
         _resultLabel->setColor(Color3B(232, 130, 130));
@@ -264,7 +264,7 @@ void BattleScene::buildFrame() {
     _turnLabel->setPosition(Vec2(_center.x + 250.0f, top - 46.0f));
     addChild(_turnLabel, 5);
 
-    // 联机时显示对手的状态（血/护盾/能量），单机下保持隐藏。
+    // 联机时显示队友的状态（血/护盾/能量），单机下保持隐藏。
     _allyLabel = UIKit::label("", 20, Color3B(196, 214, 232));
     _allyLabel->setAnchorPoint(Vec2(1.0f, 1.0f));
     _allyLabel->setPosition(Vec2(_origin.x + _visible.width - 24.0f, top - 84.0f));
@@ -307,11 +307,11 @@ void BattleScene::buildFrame() {
     _hintLabel->setVisible(false);
     addChild(_hintLabel, 30);
 
-    auto* endTurn = UIKit::textButton("结束回合", Size(178.0f, 62.0f), [this]() {
+    _endTurnButton = UIKit::textButton("结束回合", Size(178.0f, 62.0f), [this]() {
         onEndTurn();
     }, UIKit::ButtonStyle::Primary);
-    endTurn->setPosition(Vec2(right - 132.0f, _origin.y + kHandY));
-    addChild(endTurn, 20);
+    _endTurnButton->setPosition(Vec2(right - 132.0f, _origin.y + kHandY));
+    addChild(_endTurnButton, 20);
 
     _resultLabel = UIKit::label("", 54, Color3B(240, 240, 240));
     _resultLabel->enableOutline(Color4B(6, 9, 12, 245), 4);
@@ -637,15 +637,24 @@ Node* BattleScene::createCardNode(const ht::CardDef& card, int index) {
     const int cost = _battle->effectiveCost(card, _myIndex);
     const bool affordable = cost <= _battle->energy(_myIndex);
 
+    // 这一轮我已经收手了：牌还在手上（核心层要等双方都收手才弃牌），
+    // 但已经打不出去了，所以整张压暗 —— 和「能量不够」看同一种暗法。
+    // 两个原因在外观上不必区分：它们都表示「现在点不动」。
+    const bool locked = _battle->hasEndedTurn(_myIndex);
+
     // 卡面（底盘、品质色带、费用、正文、字母）统一由 CardView 画，
     // 战斗和奖励界面用的是同一份代码，所以调一次配色两边一起变。
-    Node* node = CardView::create(card, Size(kCardWidth, kCardHeight), !affordable, cost);
+    Node* node = CardView::create(card, Size(kCardWidth, kCardHeight),
+                                  !affordable || locked, cost);
     node->setAnchorPoint(Vec2(0.5f, 0.5f));
 
     auto* listener = EventListenerTouchOneByOne::create();
     listener->setSwallowTouches(true);
 
-    listener->onTouchBegan = [this, node](Touch* touch, Event*) {
+    listener->onTouchBegan = [this, node, locked](Touch* touch, Event*) {
+        if (locked) {
+            return false;   // 已结束回合：连按下的抬升都不给，免得看着像「能点但没反应」
+        }
         const Vec2 local = node->convertToNodeSpace(touch->getLocation());
         if (!Rect(0.0f, 0.0f, kCardWidth, kCardHeight).containsPoint(local)) {
             return false;
@@ -653,8 +662,11 @@ Node* BattleScene::createCardNode(const ht::CardDef& card, int index) {
         node->setScale(_handScale * 1.03f);
         return true;
     };
-    listener->onTouchEnded = [this, node, index](Touch* touch, Event*) {
+    listener->onTouchEnded = [this, node, index, locked](Touch* touch, Event*) {
         node->setScale(_handScale);
+        if (locked) {
+            return;
+        }
         const Vec2 local = node->convertToNodeSpace(touch->getLocation());
         if (Rect(0.0f, 0.0f, kCardWidth, kCardHeight).containsPoint(local)) {
             onCardClicked(index);
@@ -732,10 +744,20 @@ void BattleScene::refreshStatus() {
                                               _battle->drawPileSize(_myIndex),
                                               _battle->discardPileSize(_myIndex)));
     if (_session != nullptr) {
+        // 联机里另一边是队友。isMyTurn() 在这套「同时出牌」的模型里读作
+        // 「我这一轮还没收手」——已收手就是站在这里等队友打完。
         _turnLabel->setString(StringUtils::format("第 %d 回合　·　%s", _battle->turn(),
-                                                   _session->isMyTurn() ? "你的回合" : "对手回合"));
+                                                   _session->isMyTurn() ? "你的回合" : "等待队友"));
     } else {
         _turnLabel->setString(StringUtils::format("第 %d 回合", _battle->turn()));
+    }
+
+    // 结束回合按钮跟着手牌一起变灰：点了之后它自己变成「等待队友…」，
+    // 玩家才不会一直按一个已经没用的键。
+    if (_endTurnButton != nullptr) {
+        const bool waiting = (_session != nullptr) && !_battle->over() &&
+                             _battle->hasEndedTurn(_myIndex);
+        UIKit::setButtonText(_endTurnButton, waiting ? "等待队友…" : "结束回合");
     }
 
     // 云霓孤光的层数。0 层（没这件音擎，或者还没打过连击牌）时整行不出现 ——
@@ -1298,13 +1320,18 @@ void BattleScene::onEndTurn() {
     runAction(Sequence::create(
         DelayTime::create(0.40f),
         CallFunc::create([this]() {
+            // 记住结算前的回合数：只有「这一下把所有人都收手了」才会推进回合、
+            // 敌人才真的动。双人时我先收手、队友还在打，这一下只该有弃牌声。
+            const int turnBefore = _battle->turn();
             if (_session != nullptr) {
                 _session->endTurn();
             } else {
                 _battle->endTurn();
             }
             AudioManager::playCardDiscard();
-            AudioManager::playEnemy();
+            if (_battle->turn() != turnBefore) {
+                AudioManager::playEnemy();
+            }
             playEvents();
             refreshStatus();
             refreshFoes();

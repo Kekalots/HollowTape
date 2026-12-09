@@ -3339,6 +3339,10 @@ void verifyCoop() {
         check(b.turn() == 1, "只结束一个人时敌人不动、回合不推进");
         check(b.hasEndedTurn(0), "玩家 0 已收手");
         check(!b.hasEndedTurn(1), "玩家 1 还没收手");
+        // 自己收手后手牌要留在手上（视图把它压暗），不能当场消失 ——
+        // 双人时「我结束了、队友还在打」那几秒里手牌空一片，看起来像误操作。
+        check(b.hand(0).size() == 4, "自己收手后手牌仍留在手上");
+        check(b.discardPileSize(0) == 1, "队友还没收手，我的手牌不该先进弃牌堆");
         check(b.playCard(0, -1, 1), "没收手的人可以继续出牌");
         check(!b.playCard(0, 0, 0), "已经收手的人不能再出牌");
 
