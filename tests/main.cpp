@@ -3291,8 +3291,8 @@ void verifyHistory() {
                               : "  [FAIL] 历史记录逻辑有问题");
 }
 
-// 双人合作：把单人规则扩展到两个玩家之后，构造、回合顺序、独立状态、
-// 敌人选目标和确定性同步这五件事必须还站得住。
+// 双人合作：把单人规则扩展到两个玩家之后，构造、同时出牌的回合模型、
+// 独立状态、敌人选目标、全体攻击和确定性同步这几件事必须还站得住。
 void verifyCoop() {
     std::printf("=== 双人合作 ===\n");
     const int before = gFailures;
@@ -3302,7 +3302,7 @@ void verifyCoop() {
     const std::vector<std::string> deck1{"no_trace", "no_trace", "no_trace",
                                          "no_trace", "no_trace"};
 
-    // 1. 构造：两个玩家各有自己的血量上限，开始前双方都还没抽牌。
+    // 1. 构造：两个玩家各有自己的血量上限，开局双方都摸满手牌。
     {
         ht::Battle b(std::vector<int>{70, 60},
                      std::vector<std::vector<std::string>>{deck0, deck1},
@@ -3317,12 +3317,12 @@ void verifyCoop() {
         b.addEnemy("b", "乙", 20, 5, 0, 1);
         b.startBattle();
 
-        check(b.hand(0).size() == 5, "玩家 0 开局抽满 5 张");
-        check(b.hand(1).empty(), "玩家 1 还没轮到，不应提前抽牌");
-        check(b.energy(0) == 3, "玩家 0 开局满能量");
+        check(b.hand(0).size() == 5 && b.hand(1).size() == 5,
+              "同时出牌：开局双方各抽满 5 张");
+        check(b.energy(0) == 3 && b.energy(1) == 3, "开局双方各满能量");
     }
 
-    // 2. 回合模型：玩家 0 → 玩家 1 → 敌人行动 → 回到玩家 0。
+    // 2. 回合模型：双方同时出牌，谁都能随时出手；两人都收手才进敌人回合。
     {
         ht::Battle b(std::vector<int>{70, 60},
                      std::vector<std::vector<std::string>>{deck0, deck1},
@@ -3331,18 +3331,22 @@ void verifyCoop() {
         b.startBattle();
         b.clearEvents();
 
-        check(b.activePlayer() == 0, "开局该玩家 0 行动");
-        check(b.playCard(0, 0), "玩家 0 应该能出牌");
-        b.endTurn();
-        check(b.activePlayer() == 1, "玩家 0 结束后轮到玩家 1");
-        check(b.hand(1).size() == 5, "玩家 1 轮到后抽满 5 张");
-        check(b.energy(1) == 3, "玩家 1 满能量");
+        // 反过来先让玩家 1 出牌：不需要等玩家 0。
+        check(b.playCard(0, -1, 1), "玩家 1 可以先出牌，不用等对方");
+        check(b.playCard(0, 0, 0), "玩家 0 也能出牌");
 
-        check(b.playCard(0, -1), "玩家 1 应该能出牌");
-        b.endTurn();
+        b.endTurn(0);
+        check(b.turn() == 1, "只结束一个人时敌人不动、回合不推进");
+        check(b.hasEndedTurn(0), "玩家 0 已收手");
+        check(!b.hasEndedTurn(1), "玩家 1 还没收手");
+        check(b.playCard(0, -1, 1), "没收手的人可以继续出牌");
+        check(!b.playCard(0, 0, 0), "已经收手的人不能再出牌");
+
+        b.endTurn(1);
         check(b.turn() == 2, "双方都结束后才进入第 2 回合");
-        check(b.activePlayer() == 0, "新回合回到玩家 0");
-        check(b.hand(0).size() == 5, "玩家 0 重新抽满 5 张");
+        check(b.hand(0).size() == 5 && b.hand(1).size() == 5, "新回合双方各抽满 5 张");
+        check(b.energy(0) == 3 && b.energy(1) == 3, "新回合双方各回满能量");
+        check(!b.hasEndedTurn(0) && !b.hasEndedTurn(1), "新回合重新开放出牌");
     }
 
     // 3. 敌人攻击意图必须指向一个还活着的玩家。
@@ -3357,6 +3361,23 @@ void verifyCoop() {
             check(foe.intent.targetPlayer == 0 || foe.intent.targetPlayer == 1,
                   "敌人的攻击目标必须是 0 或 1 号玩家");
         }
+    }
+
+    // 4. 全体攻击：一只 aoe 敌人出手，两个人都掉血，各用各的盾抵。
+    {
+        ht::Battle b(std::vector<int>{70, 70},
+                     std::vector<std::vector<std::string>>{deck0, deck1},
+                     std::vector<ht::RelicMods>{ht::RelicMods(), ht::RelicMods()}, 11u);
+        b.addEnemy("boss", "双轨归档者", 200, 9, 0, 1, ht::kStaggerBarBoss, true);
+        b.startBattle();
+        check(b.enemies()[0].intent.label.find("全体") != std::string::npos,
+              "全体攻击的意图要写明「全体」");
+        const int hp0 = b.playerHp(0);
+        const int hp1 = b.playerHp(1);
+        b.endTurn(0);
+        b.endTurn(1);
+        check(b.playerHp(0) == hp0 - 9, "全体攻击打到玩家 0");
+        check(b.playerHp(1) == hp1 - 9, "全体攻击打到玩家 1");
     }
 
     // 4. 确定性：同一种子、同一动作序列，两份战斗状态必须逐字段一致。
@@ -3374,14 +3395,14 @@ void verifyCoop() {
         a.startBattle();
         c.startBattle();
 
-        a.playCard(0, 0);
-        c.playCard(0, 0);
-        a.endTurn();
-        c.endTurn();
-        a.playCard(0, -1);
-        c.playCard(0, -1);
-        a.endTurn();
-        c.endTurn();
+        a.playCard(0, 0, 0);
+        c.playCard(0, 0, 0);
+        a.playCard(0, -1, 1);
+        c.playCard(0, -1, 1);
+        a.endTurn(0);
+        c.endTurn(0);
+        a.endTurn(1);
+        c.endTurn(1);
 
         bool same = a.turn() == c.turn() &&
                     a.activePlayer() == c.activePlayer() &&
@@ -3401,7 +3422,7 @@ void verifyCoop() {
     }
 
     std::printf("%s\n\n", gFailures == before
-                              ? "  [PASS] 双人合作：构造、回合、选目标、确定性"
+                              ? "  [PASS] 双人合作：同时回合、全体攻击、选目标、确定性"
                               : "  [FAIL] 双人合作逻辑有问题");
 }
 

@@ -229,7 +229,7 @@ void CoopSession::onPlayCard(const Message& msg) {
         _phase = Phase::Closed;
         return;
     }
-    _battle->playCard(msg.intAt(1), msg.intAt(2));
+    _battle->playCard(msg.intAt(1), msg.intAt(2), msg.intAt(0));
     checkBattleOver();
 }
 
@@ -243,7 +243,7 @@ void CoopSession::onEndTurn(const Message& msg) {
         _phase = Phase::Closed;
         return;
     }
-    _battle->endTurn();
+    _battle->endTurn(msg.intAt(0));
     checkBattleOver();
 }
 
@@ -281,7 +281,7 @@ void CoopSession::playCard(int handIndex, int targetIndex) {
     if (_phase != Phase::Playing || !_battle || !isMyTurn()) {
         return;
     }
-    if (!_battle->playCard(handIndex, targetIndex)) {
+    if (!_battle->playCard(handIndex, targetIndex, myPlayerIndex())) {
         return;  // 本地结算失败（费用不够/下标非法）不广播。
     }
     _peer->send(net::makePlayCard(myPlayerIndex(), handIndex, targetIndex));
@@ -292,7 +292,7 @@ void CoopSession::endTurn() {
     if (_phase != Phase::Playing || !_battle || !isMyTurn()) {
         return;
     }
-    _battle->endTurn();
+    _battle->endTurn(myPlayerIndex());
     _peer->send(net::makeEndTurn(myPlayerIndex()));
     checkBattleOver();
 }
@@ -307,8 +307,13 @@ void CoopSession::leave() {
 }
 
 bool CoopSession::isMyTurn() const {
-    return _battle && _phase == Phase::Playing &&
-           _battle->activePlayer() == myPlayerIndex();
+    // 双人回合模型是「同时」：没有「轮到谁」，只有「我这一轮收手了没有」。
+    // 活着、还没点结束回合，就随时可以出牌 —— 和对手出没出过牌无关。
+    if (!_battle || _phase != Phase::Playing) {
+        return false;
+    }
+    const int me = myPlayerIndex();
+    return _battle->playerHp(me) > 0 && !_battle->hasEndedTurn(me);
 }
 
 void CoopSession::buildBattle(const BattleSetup& s) {

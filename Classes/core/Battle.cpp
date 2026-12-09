@@ -54,6 +54,7 @@ Battle::Battle(const std::vector<int>& playerMaxHps,
 
     const std::size_t n = playerMaxHps.size();
     _players.resize(n);
+    _endedThisRound.assign(n, 0);
     for (std::size_t i = 0; i < n; ++i) {
         PlayerState& p = _players[i];
         p.maxHp = playerMaxHps[i];
@@ -80,7 +81,8 @@ Battle::Battle(const std::vector<int>& playerMaxHps,
 }
 
 void Battle::addEnemy(const std::string& id, const std::string& name, int hp,
-                      int attack, int guard, int cycle, int staggerThreshold) {
+                      int attack, int guard, int cycle, int staggerThreshold,
+                      bool aoe) {
     EnemyState foe;
     foe.id = id;
     foe.name = name;
@@ -89,6 +91,7 @@ void Battle::addEnemy(const std::string& id, const std::string& name, int hp,
     foe.attack = attack;
     foe.guard = guard;
     foe.cycle = (cycle < 1) ? 1 : cycle;
+    foe.aoe = aoe;
     // 0 表示「没指定档位」，按小怪处理。精英和首领在 MapData 里显式写条长 ——
     // 档位是关卡数据的一部分，战斗规则不该反过来按血量去猜它是哪一档。
     foe.staggerThreshold = (staggerThreshold > 0) ? staggerThreshold : kStaggerBarNormal;
@@ -106,12 +109,11 @@ void Battle::startBattle() {
     for (int i = 0; i < static_cast<int>(_enemies.size()); ++i) {
         planIntent(i);
     }
-    startTurn();
+    beginRound();
 
-    // 鲨牙布的开场护盾。必须放在 startTurn 之后 ——
+    // 鲨牙布的开场护盾。必须放在 beginRound 之后 ——
     // 护盾在每回合开头清零，给早了当场就被抹掉，等于这件邦布不存在。
     // 也正因为给在这里而不是 startTurn 里，它只在第一回合有，之后不再补。
-    // 玩家 0 在这里给；双人时玩家 1 的在 endTurn 切到 TA 之后补（见 endTurn）。
     if (!over()) {
         for (std::size_t i = 0; i < _players.size(); ++i) {
             PlayerState& pl = _players[i];
@@ -125,12 +127,30 @@ void Battle::startBattle() {
     }
 }
 
+void Battle::beginRound() {
+    // 每个还活着的玩家各抽各的牌、各回各的能量。
+    // 双人时这里就是「两个人都摸牌」，单人时是「唯一那个玩家摸牌」—— 同一条路径。
+    for (int i = 0; i < static_cast<int>(_players.size()); ++i) {
+        if (_players[i].hp <= 0) {
+            continue;
+        }
+        _activePlayer = i;
+        startTurn();
+    }
+    _activePlayer = 0;
+}
+
 void Battle::startTurn() {
     PlayerState& p = _players[_activePlayer];
     p.energy = p.energyPerTurn;
     p.block = 0;
-    pushEvent(EventType::TurnStart, kPlayerTarget, _turn,
-              "第 " + std::to_string(_turn) + " 回合");
+
+    // 「第 N 回合」一条就够。双人时每个玩家都要重置能量和手牌，
+    // 但回合数是这一轮共用的，让两个人都报一次会在界面上刷两条一样的字。
+    if (_activePlayer == 0) {
+        pushEvent(EventType::TurnStart, kPlayerTarget, _turn,
+                  "第 " + std::to_string(_turn) + " 回合");
+    }
 
     // 超级杰克：第 3、6、9… 回合额外回能。
     // 放在能量重置之后，否则这 1 点会被 _energy = 3 直接覆盖掉。
@@ -247,10 +267,24 @@ int Battle::outgoingDamage(int rawPerHit, bool targetStunned, bool fromCombo,
     return withRelic * (100 + kStaggerDamageBonusPct) / 100;
 }
 
-bool Battle::playCard(int handIndex, int targetIndex) {
+bool Battle::playCard(int handIndex, int targetIndex, int playerIndex) {
     if (over()) {
         return false;
     }
+
+    // 谁在出这张牌。单机（含全部旧测试）传 -1，等价于「唯一那个玩家」。
+    // 双人时由调用方传自己的下标；同一轮里已经结束回合的人不许再出。
+    const int actor = (playerIndex < 0) ? _activePlayer : playerIndex;
+    if (actor < 0 || actor >= static_cast<int>(_players.size())) {
+        return false;
+    }
+    if (_players[actor].hp <= 0 || hasEndedTurn(actor)) {
+        return false;
+    }
+
+    // 从这里往下全部按 _activePlayer 索引 —— 把「动作发起人」写进它，
+    // 出牌这条链路上的规则代码一行都不用改（事件归属、能量、手牌、流派强度都跟着走）。
+    _activePlayer = actor;
 
     PlayerState& p = _players[_activePlayer];
 
@@ -780,11 +814,23 @@ void Battle::applyEffect(const CardDef& card, const Effect& effect, int targetIn
     }
 }
 
-void Battle::endTurn() {
+void Battle::endTurn(int playerIndex) {
     if (over()) {
         return;
     }
 
+    // 谁在收手。单机传 -1（等于 0），双人传自己的下标。
+    const int actor = (playerIndex < 0) ? _activePlayer : playerIndex;
+    if (actor < 0 || actor >= static_cast<int>(_players.size())) {
+        return;
+    }
+    // 已经收过手的人再点一次「结束回合」不该有任何副作用 ——
+    // 否则手牌会被重复塞进弃牌堆，牌数越打越多。
+    if (_endedThisRound[actor]) {
+        return;
+    }
+
+    _activePlayer = actor;
     PlayerState& cur = _players[_activePlayer];
 
     // 手牌全部进弃牌堆。
@@ -793,19 +839,13 @@ void Battle::endTurn() {
     }
     cur.hand.clear();
 
-    // 还有下一位玩家：轮到他行动，不结算敌人。
-    if (_activePlayer + 1 < static_cast<int>(_players.size())) {
-        ++_activePlayer;
-        startTurn();
+    _endedThisRound[actor] = 1;
 
-        // 鲨牙布：第二位玩家的开场护盾，跟玩家 0 在 startBattle 里那次对齐。
-        PlayerState& next = _players[_activePlayer];
-        if (_turn == 1 && next.mods.startBlock > 0 && !over()) {
-            next.block += next.mods.startBlock;
-            pushEvent(EventType::Block, kPlayerTarget, next.mods.startBlock,
-                      "鲨牙布 +" + std::to_string(next.mods.startBlock), _activePlayer);
+    // 还有人没收手：让他继续出牌，敌人不动。
+    for (int i = 0; i < static_cast<int>(_endedThisRound.size()); ++i) {
+        if (_players[i].hp > 0 && !_endedThisRound[i]) {
+            return;
         }
-        return;
     }
 
     // 狮耶在敌人行动之前结算。放在 resolveEnemies 之前不是为了赶时间，
@@ -821,8 +861,19 @@ void Battle::endTurn() {
     }
 
     ++_turn;
-    _activePlayer = 0;
-    startTurn();
+
+    // 新的一轮：所有人重新抽牌、回能，「已收手」标记全部清零。
+    for (std::size_t i = 0; i < _endedThisRound.size(); ++i) {
+        _endedThisRound[i] = 0;
+    }
+    beginRound();
+}
+
+bool Battle::hasEndedTurn(int playerIndex) const {
+    if (playerIndex < 0 || playerIndex >= static_cast<int>(_endedThisRound.size())) {
+        return true;   // 下标非法当作「已经收手」，免得调用方误判成能出牌
+    }
+    return _endedThisRound[playerIndex] != 0;
 }
 
 void Battle::endTurnTrueDamage() {
@@ -1138,32 +1189,17 @@ void Battle::resolveEnemies() {
         }
 
         if (foe.intent.kind == Intent::Kind::Attack) {
-            // 打谁：planIntent 里按种子挑好的目标玩家。
-            const int target = foe.intent.targetPlayer;
-            PlayerState& victim = _players[target];
-            int remain = foe.intent.value;
-
-            if (victim.block > 0) {
-                const int absorbed = std::min(victim.block, remain);
-                victim.block -= absorbed;
-                remain -= absorbed;
-                pushEvent(EventType::Block, kPlayerTarget, -absorbed,
-                          "护盾抵消 " + std::to_string(absorbed), target);
-            }
-
-            if (remain > 0 && victim.mods.damageReduce > 0) {
-                const int before = remain;
-                remain = std::max(0, remain - victim.mods.damageReduce);
-                if (remain < before) {
-                    pushEvent(EventType::Log, kPlayerTarget, 0,
-                              "厚甲 减免 " + std::to_string(before - remain), target);
+            if (foe.aoe) {
+                // 全体攻击：每个还活着的玩家各吃一份，各用各的盾抵。
+                // 目标不再是 planIntent 里挑的那个人 —— 那个字段对全体攻击没有意义。
+                for (int pi = 0; pi < static_cast<int>(_players.size()); ++pi) {
+                    if (_players[pi].hp > 0) {
+                        enemyHitPlayer(pi, foe.intent.value, foe.name);
+                    }
                 }
-            }
-
-            if (remain > 0) {
-                victim.hp = std::max(0, victim.hp - remain);
-                pushEvent(EventType::Damage, kPlayerTarget, remain,
-                          foe.name + " 命中 -" + std::to_string(remain), target);
+            } else {
+                // 打谁：planIntent 里按种子挑好的目标玩家。
+                enemyHitPlayer(foe.intent.targetPlayer, foe.intent.value, foe.name);
             }
         } else if (foe.intent.kind == Intent::Kind::Defend) {
             foe.block += foe.intent.value;
@@ -1178,14 +1214,49 @@ void Battle::resolveEnemies() {
     decayEmber();
 }
 
+void Battle::enemyHitPlayer(int playerIndex, int amount, const std::string& sourceName) {
+    if (playerIndex < 0 || playerIndex >= static_cast<int>(_players.size())) {
+        return;
+    }
+    PlayerState& victim = _players[playerIndex];
+    int remain = amount;
+
+    if (victim.block > 0) {
+        const int absorbed = std::min(victim.block, remain);
+        victim.block -= absorbed;
+        remain -= absorbed;
+        pushEvent(EventType::Block, kPlayerTarget, -absorbed,
+                  "护盾抵消 " + std::to_string(absorbed), playerIndex);
+    }
+
+    if (remain > 0 && victim.mods.damageReduce > 0) {
+        const int before = remain;
+        remain = std::max(0, remain - victim.mods.damageReduce);
+        if (remain < before) {
+            pushEvent(EventType::Log, kPlayerTarget, 0,
+                      "厚甲 减免 " + std::to_string(before - remain), playerIndex);
+        }
+    }
+
+    if (remain > 0) {
+        victim.hp = std::max(0, victim.hp - remain);
+        pushEvent(EventType::Damage, kPlayerTarget, remain,
+                  sourceName + " 命中 -" + std::to_string(remain), playerIndex);
+    }
+}
+
 void Battle::planIntent(int index) {
     EnemyState& foe = _enemies[index];
+
+    // 全体攻击不挑人：目标字段对它没意义，也不该消耗随机数 ——
+    // 两边只要有一只怪走了这条分支，随机数序列就不能有一丝差别。
+    const std::string hitAll = foe.aoe ? "（全体）" : "";
 
     if (foe.cycle <= 1 || foe.guard <= 0) {
         foe.intent.kind = Intent::Kind::Attack;
         foe.intent.value = foe.attack;
-        foe.intent.label = "攻击 " + std::to_string(foe.attack);
-        foe.intent.targetPlayer = pickRandomAlivePlayer();
+        foe.intent.label = "攻击 " + std::to_string(foe.attack) + hitAll;
+        foe.intent.targetPlayer = foe.aoe ? 0 : pickRandomAlivePlayer();
         return;
     }
 
@@ -1199,8 +1270,8 @@ void Battle::planIntent(int index) {
     } else {
         foe.intent.kind = Intent::Kind::Attack;
         foe.intent.value = foe.attack;
-        foe.intent.label = "攻击 " + std::to_string(foe.attack);
-        foe.intent.targetPlayer = pickRandomAlivePlayer();
+        foe.intent.label = "攻击 " + std::to_string(foe.attack) + hitAll;
+        foe.intent.targetPlayer = foe.aoe ? 0 : pickRandomAlivePlayer();
     }
 }
 

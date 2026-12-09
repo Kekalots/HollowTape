@@ -67,6 +67,13 @@ struct EnemyState {
     int attack = 6;
     int guard = 0;
     int cycle = 1;
+
+    // 攻击打不打全体。默认 false = 老规矩：按种子挑一个还活着的玩家。
+    //
+    // 双人首领关要求「两个人都挨打」，但这条不能变成所有敌人的默认行为 ——
+    // 单机那三张图的所有数值都是按「一次打一个人」调出来的，一改全乱。
+    // 所以它是关卡数据的一部分（addEnemy 的最后一个参数），不是战斗规则。
+    bool aoe = false;
 };
 
 // 一个玩家在一场战斗里的全部私有状态。
@@ -113,10 +120,15 @@ struct PlayerState {
 // 一场战斗的全部状态。构造函数拿到的是「跑图层的副本」：
 // 战斗里怎么折腾都不会污染外面的血量上限和卡组。
 //
-// 双人合作时的回合模型：
-//   一轮 = 玩家 0 行动（抽牌→出牌→结束回合）→ 玩家 1 行动 → 敌人行动 → 下一轮。
-//   _activePlayer 标记当前该谁动；endTurn() 在还有下一位玩家时只切换行动者，
-//   到最后一位玩家结束回合时才结算敌人行动并推进 _turn。
+// 回合模型（双人合作）：
+//   一轮 = 玩家 0 和玩家 1 各自出牌，各自按「结束回合」→ 两人都结束后敌人行动 → 下一轮。
+//   _activePlayer 的含义从「现在轮到谁」变成「这一下是谁在动」：
+//   出牌 / 结束回合时把它设成动作发起人，所以内部那条 _players[_activePlayer] 的
+//   索引规则一个字都不用改。谁还没结束回合谁就能继续出牌，顺序随便。
+//   _endedThisRound 记着这一轮谁已经收手了；全员收手才结算敌人并推 _turn。
+//
+//   单机（playerCount == 1）走的是同一套代码：一个玩家结束 → 立刻就是「全员结束」，
+//   行为和旧版逐字节一致，测试不用改。
 class Battle {
 public:
     // 单人构造（向后兼容：现有单机流程和测试都用它）。
@@ -129,8 +141,11 @@ public:
            const std::vector<std::vector<std::string>>& deckIds,
            const std::vector<RelicMods>& mods, std::uint32_t seed);
 
+    // staggerThreshold：0 表示「没指定档位」，按小怪处理。
+    // aoe：这只敌人攻击时是否打全体（双人首领用）。
     void addEnemy(const std::string& id, const std::string& name, int hp,
-                  int attack, int guard, int cycle, int staggerThreshold = 0);
+                  int attack, int guard, int cycle, int staggerThreshold = 0,
+                  bool aoe = false);
 
     // 把指定玩家血量设成跑图层带过来的值。必须在 startBattle() 之前调用，
     // 否则会覆盖已经打起来的战斗状态。
@@ -140,13 +155,17 @@ public:
 
     // 同步结算：返回 true 时血量、护盾、手牌已经全部改完。
     // 视图拿到的是 events()，动画只是把这些事件重放一遍。
-    // 作用于当前行动中的玩家（_activePlayer）。
+    // playerIndex = -1 表示「当前行动玩家」（单机恒等于 0，不用传）。
+    // 双人时传自己的下标：谁都能出牌，但同一轮里已经结束回合的人不能再出。
     // targetIndex 对 AoE 卡和纯防御卡无效，传任意值即可（习惯传 -1）。
-    bool playCard(int handIndex, int targetIndex);
+    bool playCard(int handIndex, int targetIndex, int playerIndex = -1);
 
-    // 结束当前玩家的回合：手牌进弃牌堆，轮到下一位玩家，或（最后一位玩家时）
-    // 结算敌人行动并推进回合。
-    void endTurn();
+    // 结束某个玩家的回合：手牌进弃牌堆，标记「这一轮我收手了」。
+    // 全员都收手时才结算敌人行动并推进回合；还有人没收手就直接返回。
+    void endTurn(int playerIndex = -1);
+
+    // 这一轮该玩家是否已经结束回合。视图用它决定「还能不能出牌」。
+    bool hasEndedTurn(int playerIndex = 0) const;
 
     bool over() const;
     bool won() const;
@@ -238,6 +257,14 @@ private:
     void resolveEnemies();
     void planIntent(int index);
 
+    // 一轮开始时给每个还活着的玩家重置能量、清盾、抽牌。
+    // 单机只有一个玩家，所以它同时也是「startTurn」。
+    void beginRound();
+
+    // 敌人对某个玩家结算一次攻击：先扣盾、再算厚甲减免、最后掉血发事件。
+    // 单体攻击和全体攻击共用这一条路径，免得两处数值慢慢分叉。
+    void enemyHitPlayer(int playerIndex, int amount, const std::string& sourceName);
+
     // 双人合作时随机挑一个还活着的玩家（用共享的 _rng，保证两边确定性一致）。
     // 单人战斗恒返回 0，不消耗随机数。
     int pickRandomAlivePlayer();
@@ -247,6 +274,12 @@ private:
                    int playerIndex = -1);
 
     std::vector<PlayerState> _players;
+
+    // 这一轮里已经结束回合的玩家（1 = 已收手）。全员为 1 才结算敌人。
+    // 用 char 而不是 bool：vector<bool> 的代理引用会坑掉 operator[] 取地址的写法。
+    std::vector<char> _endedThisRound;
+
+    // 这一下是谁在动。不再是「轮到谁」，见类注释。
     int _activePlayer = 0;
     int _turn = 0;
 
