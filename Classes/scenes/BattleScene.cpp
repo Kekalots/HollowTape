@@ -225,6 +225,41 @@ void BattleScene::update(float dt) {
     } else {
         refreshStatus();
     }
+
+    // 自己倒下的第一帧：红字提示一次，之后只剩「看着打」。
+    // 判 _ended 是为了不跟「全员倒下 / 敌人清光」抢同一帧 —— 那时候该出结果面板，
+    // 而不是先飘一句「队友仍在战斗」。
+    if (!_ended && !_downShown && _battle->playerHp(_myIndex) <= 0) {
+        showPlayerDown();
+    }
+}
+
+void BattleScene::showPlayerDown() {
+    _downShown = true;
+
+    if (_downLabel != nullptr) {
+        _downLabel->setString("你已倒下　·　队友仍在战斗");
+        _downLabel->stopAllActions();
+        _downLabel->setOpacity(255);
+        _downLabel->setVisible(true);
+        // 停 2 秒再淡出：够读完一句话，又不至于一直挂在屏幕中间挡视线。
+        _downLabel->runAction(Sequence::create(
+            DelayTime::create(2.0f),
+            FadeOut::create(0.7f),
+            Hide::create(),
+            nullptr));
+    }
+
+    AudioManager::playDefeat();
+
+    // 手上还捏着一张待选目标的牌的话撤掉。红字消了之后再挂着一条
+    // 「选择目标 · 再点一次卡片取消」，会让人以为自己还能打。
+    if (_pendingCard >= 0) {
+        cancelTargeting();
+    }
+
+    refreshStatus();
+    rebuildHand();
 }
 
 void BattleScene::buildFrame() {
@@ -306,6 +341,14 @@ void BattleScene::buildFrame() {
     _hintLabel->setPosition(Vec2(_center.x, _origin.y + 262.0f));
     _hintLabel->setVisible(false);
     addChild(_hintLabel, 30);
+
+    // 「你已倒下」的红字。压在场地中央偏上，不碰角色框也不碰手牌区 ——
+    // 它是一句话，读完就该消失，所以不占常驻位置。
+    _downLabel = UIKit::label("", 26, Color3B(236, 96, 90));
+    _downLabel->enableOutline(Color4B(10, 6, 8, 235), 3);
+    _downLabel->setPosition(Vec2(_center.x, _origin.y + 430.0f));
+    _downLabel->setVisible(false);
+    addChild(_downLabel, 60);
 
     _endTurnButton = UIKit::textButton("结束回合", Size(178.0f, 62.0f), [this]() {
         onEndTurn();
@@ -556,6 +599,20 @@ void BattleScene::buildPlayer() {
     _player.flash->setVisible(false);
     _player.root->addChild(_player.flash, 6);
 
+    // 倒下之后的暗罩。压在立绘上、名字下面：人还在框里，但整个人已经不亮了。
+    // 不盖血条 —— 那根条要一直显示「0 / 80」，那是「我确实倒了」的证据。
+    _player.downVeil = LayerColor::create(Color4B(7, 9, 11, 168), kPlayerW, kPlayerH);
+    _player.downVeil->setVisible(false);
+    _player.root->addChild(_player.downVeil, 2);
+
+    // 暗罩上的两个字。屏幕中央的红字两秒后淡出，这个留着，
+    // 免得之后只看得见「血条是空的」而不知道原因是倒了。
+    _player.downMark = UIKit::label("已倒下", 24, Color3B(226, 118, 112));
+    _player.downMark->enableOutline(Color4B(8, 5, 6, 235), 3);
+    _player.downMark->setPosition(Vec2(kPlayerW * 0.5f, kPlayerArtY + kPlayerArtH * 0.42f));
+    _player.downMark->setVisible(false);
+    _player.root->addChild(_player.downMark, 3);
+
     refreshPlayerBar();
 }
 
@@ -588,6 +645,15 @@ void BattleScene::refreshPlayerBar() {
 
     if (_player.hpText != nullptr) {
         _player.hpText->setString(StringUtils::format("%d / %d", hp, maxHp));
+    }
+
+    // 倒下的人整个框压暗。放在这里而不是死亡那一刻，是因为血条本来每帧都在刷，
+    // 「血为 0」和「框变暗」永远同一帧出现，不会有一瞬间条空了人还亮着。
+    if (_player.downVeil != nullptr) {
+        _player.downVeil->setVisible(hp <= 0);
+    }
+    if (_player.downMark != nullptr) {
+        _player.downMark->setVisible(hp <= 0);
     }
 }
 
@@ -640,6 +706,9 @@ Node* BattleScene::createCardNode(const ht::CardDef& card, int index) {
     // 这一轮我已经收手了：牌还在手上（核心层要等双方都收手才弃牌），
     // 但已经打不出去了，所以整张压暗 —— 和「能量不够」看同一种暗法。
     // 两个原因在外观上不必区分：它们都表示「现在点不动」。
+    //
+    // 倒下也走这条：核心层让 hasEndedTurn() 对死人返回 true，
+    // 于是「已收手」和「已倒下」共用一套压暗 + 禁点，不必另开一个状态。
     const bool locked = _battle->hasEndedTurn(_myIndex);
 
     // 卡面（底盘、品质色带、费用、正文、字母）统一由 CardView 画，
@@ -743,21 +812,33 @@ void BattleScene::refreshStatus() {
     _pileLabel->setString(StringUtils::format("牌库 %d    弃牌 %d",
                                               _battle->drawPileSize(_myIndex),
                                               _battle->discardPileSize(_myIndex)));
+    // 自己倒下之后「你的回合 / 等待队友」这两个词都不再成立，改写成「已倒下」：
+    // 界面必须说清「你现在只能看」，而不是让玩家对着灰掉的手牌猜。
+    const bool down = (_battle->playerHp(_myIndex) <= 0);
     if (_session != nullptr) {
         // 联机里另一边是队友。isMyTurn() 在这套「同时出牌」的模型里读作
         // 「我这一轮还没收手」——已收手就是站在这里等队友打完。
-        _turnLabel->setString(StringUtils::format("第 %d 回合　·　%s", _battle->turn(),
-                                                   _session->isMyTurn() ? "你的回合" : "等待队友"));
+        const char* state = down ? "已倒下"
+                                 : (_session->isMyTurn() ? "你的回合" : "等待队友");
+        _turnLabel->setString(StringUtils::format("第 %d 回合　·　%s", _battle->turn(), state));
+    } else if (down) {
+        _turnLabel->setString(StringUtils::format("第 %d 回合　·　已倒下", _battle->turn()));
     } else {
         _turnLabel->setString(StringUtils::format("第 %d 回合", _battle->turn()));
     }
 
     // 结束回合按钮跟着手牌一起变灰：点了之后它自己变成「等待队友…」，
-    // 玩家才不会一直按一个已经没用的键。
+    // 玩家才不会一直按一个已经没用的键。倒下则连按都按不动。
     if (_endTurnButton != nullptr) {
-        const bool waiting = (_session != nullptr) && !_battle->over() &&
-                             _battle->hasEndedTurn(_myIndex);
-        UIKit::setButtonText(_endTurnButton, waiting ? "等待队友…" : "结束回合");
+        if (down) {
+            UIKit::setButtonText(_endTurnButton, "已倒下");
+            UIKit::setButtonEnabled(_endTurnButton, false);
+        } else {
+            UIKit::setButtonEnabled(_endTurnButton, true);
+            const bool waiting = (_session != nullptr) && !_battle->over() &&
+                                 _battle->hasEndedTurn(_myIndex);
+            UIKit::setButtonText(_endTurnButton, waiting ? "等待队友…" : "结束回合");
+        }
     }
 
     // 云霓孤光的层数。0 层（没这件音擎，或者还没打过连击牌）时整行不出现 ——
@@ -785,10 +866,18 @@ void BattleScene::refreshStatus() {
     // 联机时显示队友状态（血/护盾/能量），单机保持隐藏。
     if (_session != nullptr && _allyLabel != nullptr) {
         const int ally = 1 - _myIndex;
-        _allyLabel->setString(StringUtils::format(
-            "队友　HP %d / %d　　护盾 %d　　能量 %d",
-            _battle->playerHp(ally), _battle->playerMaxHp(ally),
-            _battle->playerBlock(ally), _battle->energy(ally)));
+        const int allyHp = _battle->playerHp(ally);
+        if (allyHp <= 0) {
+            // 队友倒了就别再报护盾和能量：那两个数字对他已经没有意义，
+            // 继续显示反而会让人以为他还能出牌。
+            _allyLabel->setString(StringUtils::format("队友　HP 0 / %d　·　已倒下",
+                                                      _battle->playerMaxHp(ally)));
+        } else {
+            _allyLabel->setString(StringUtils::format(
+                "队友　HP %d / %d　　护盾 %d　　能量 %d",
+                allyHp, _battle->playerMaxHp(ally),
+                _battle->playerBlock(ally), _battle->energy(ally)));
+        }
         _allyLabel->setVisible(true);
     }
 }
@@ -1539,15 +1628,31 @@ void BattleScene::finishBattle() {
 
     if (_session != nullptr) {
         const bool won = _battle->won();
+
+        // 谁没撑到最后。胜利文案要能区分「两个人都站到了最后」和
+        // 「一个人倒下、另一个把怪清完」—— 后者也是合作成功，别写成像输了。
+        bool anyDown = false;
+        for (int i = 0; i < _battle->playerCount(); ++i) {
+            if (_battle->playerHp(i) <= 0) {
+                anyDown = true;
+            }
+        }
+
         if (won) {
             AudioManager::playVictory();
         } else {
             AudioManager::playDefeat();
         }
-        _resultLabel->setString(won ? "合作胜利" : "合作失败");
+        _resultLabel->setString(won ? "合作成功" : "合作失败");
         _resultLabel->setColor(won ? Color3B(150, 232, 190) : Color3B(232, 130, 130));
         _resultLabel->setVisible(true);
-        _resultSubLabel->setString(won ? "你们一起清空了这一层的敌人" : "有队员倒下了");
+
+        if (won) {
+            _resultSubLabel->setString(anyDown ? "有人倒下了，但这层还是被你们清空了"
+                                               : "你们一起清空了这一层的敌人");
+        } else {
+            _resultSubLabel->setString("你们全部倒下了");
+        }
         _resultSubLabel->setVisible(true);
         runAction(Sequence::create(
             DelayTime::create(2.2f),

@@ -169,8 +169,19 @@ public:
     // 这一轮该玩家是否已经结束回合。视图用它决定「还能不能出牌」和「手牌要不要压暗」。
     bool hasEndedTurn(int playerIndex = 0) const;
 
+    // 这一场是否已经打完。
+    //
+    // 注意判定口径：单人时「玩家倒下」与「全员倒下」是同一件事，
+    // 双人时不一样 —— 一个人倒下战斗还在继续，另一个还得打。
     bool over() const;
+
+    // 打赢：敌人全灭，且至少还有一个人站着。
+    // 「至少一人」而不是「全员」：双人时队友阵亡、剩下那个把怪清完，
+    // 这一场就算赢 —— 倒下的那个人也要看到「合作成功」，而不是被算成失败。
     bool won() const;
+
+    // 全员倒下。双人时只要有一个人还活着就不是失败。
+    bool defeated() const;
 
     int playerCount() const { return static_cast<int>(_players.size()); }
     int activePlayer() const { return _activePlayer; }

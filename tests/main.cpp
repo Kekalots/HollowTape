@@ -3493,8 +3493,48 @@ void verifyCoop() {
         }
     }
 
+    // 7. 一个人倒下不等于全队失败：另一个人继续打，清完怪照样算赢。
+    //
+    // 这组盯的是「倒下的那个不挡路」：
+    //   - 他不能再出牌、不能再收手（hasEndedTurn 直接读成已收手）
+    //   - 活着的那个点一次结束回合就能推进，不需要等一个死人
+    //   - 敌人清光时 won() 为真，哪怕队友从头到尾躺在地上
+    {
+        const std::vector<std::string> fiveSlashes{"quick_slash", "quick_slash",
+                                                   "quick_slash", "quick_slash",
+                                                   "quick_slash"};
+        ht::Battle b(std::vector<int>{8, 70},
+                     std::vector<std::vector<std::string>>{fiveSlashes, fiveSlashes},
+                     std::vector<ht::RelicMods>{ht::RelicMods(), ht::RelicMods()}, 7u);
+        // 全体攻击 20：一回就能把 8 血的玩家 0 打空，玩家 1 只掉 20。
+        b.addEnemy("a", "甲", 20, 20, 0, 1, 0, true);
+        b.startBattle();
+
+        check(b.playCard(0, 0, 1) && b.playCard(0, 0, 1), "玩家 1 先打两张");
+        check(b.enemies()[0].hp == 8, "敌人剩 8 血");
+
+        b.endTurn(0);   // 玩家 0 先收手
+        check(b.turn() == 1, "玩家 1 还没收手，回合不该推进");
+        b.endTurn(1);   // 玩家 1 也收手 → 敌人行动
+
+        check(b.turn() == 2, "两人都收手后进入第 2 回合");
+        check(b.playerHp(0) == 0, "玩家 0 被全体攻击打倒");
+        check(b.playerHp(1) == 50, "玩家 1 只掉 20，还站着");
+        check(!b.over() && !b.defeated(), "一个人倒下不算战斗结束");
+        check(!b.won(), "怪还没死，也谈不上赢");
+        check(b.hasEndedTurn(0), "倒下的人等同于已经收手，不该挡住队友");
+        check(!b.playCard(0, 0, 0), "倒下的人不能再出牌");
+
+        // 玩家 1 一个人继续打。
+        check(b.playCard(0, 0, 1), "活着的队友照常出牌");
+        check(b.playCard(0, 0, 1), "还能再打一张");
+        check(b.enemies()[0].alive == false, "两张快剑把 8 血的敌人清掉");
+        check(b.won() && b.over(), "队友一个人清完怪 = 合作成功");
+        check(b.playerHp(0) == 0, "胜利不会把倒下的人拉起来");
+    }
+
     std::printf("%s\n\n", gFailures == before
-                              ? "  [PASS] 双人合作：同时回合、全体攻击、选目标、确定性、联机牌组"
+                              ? "  [PASS] 双人合作：同时回合、全体攻击、选目标、确定性、联机牌组、单人死亡"
                               : "  [FAIL] 双人合作逻辑有问题");
 }
 

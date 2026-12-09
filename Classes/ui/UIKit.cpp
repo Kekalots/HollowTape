@@ -84,6 +84,20 @@ public:
         }
     }
 
+    void setEnabled(bool enabled) {
+        if (_enabled == enabled) {
+            return;
+        }
+        _enabled = enabled;
+        if (!enabled) {
+            _hovered = false;
+            _pressed = false;
+        }
+        redraw(false);
+    }
+
+    bool enabled() const { return _enabled; }
+
     bool initButton(const std::string& text,
                     const Size& size,
                     const std::function<void()>& onClick,
@@ -113,6 +127,9 @@ public:
         listener->setSwallowTouches(true);
 
         listener->onTouchBegan = [this](Touch* touch, Event*) {
+            if (!_enabled) {
+                return false;   // 禁用的按钮连按下态都不给，免得看着像能点
+            }
             if (!hitTest(touch->getLocation())) {
                 return false;
             }
@@ -120,9 +137,15 @@ public:
             return true;
         };
         listener->onTouchMoved = [this](Touch* touch, Event*) {
+            if (!_enabled) {
+                return;
+            }
             redraw(hitTest(touch->getLocation()));
         };
         listener->onTouchEnded = [this](Touch* touch, Event*) {
+            if (!_enabled) {
+                return;
+            }
             const bool inside = hitTest(touch->getLocation());
             redraw(false);
             if (inside && _onClick) {
@@ -172,6 +195,19 @@ private:
             : (active ? Theme::kButtonFillPressed : Theme::kButtonFill);
         const Color4F edge = (primary || active) ? Theme::kPrimaryFill : Theme::kButtonStroke;
         const Color4F clear(0.0f, 0.0f, 0.0f, 0.0f);
+
+        if (!_enabled) {
+            // 禁用态：灰底、暗边、暗字，外加把左边那道竖条也收掉。
+            // 保留形状和文字，玩家仍能读出「这里本来是按结束回合」，
+            // 但一眼就知道它已经按不动了。
+            UIKit::drawCutPanel(_bg, Vec2(3.0f, -3.0f), _size, Theme::kShadow, clear);
+            UIKit::drawCutPanel(_bg, Vec2::ZERO, _size,
+                                Color4F(0.135f, 0.150f, 0.160f, 1.0f),
+                                Color4F(0.215f, 0.235f, 0.245f, 1.0f));
+            _label->setColor(Color3B(104, 112, 118));
+            return;
+        }
+
         UIKit::drawCutPanel(_bg, Vec2(3.0f, -3.0f), _size, Theme::kShadow, clear);
         UIKit::drawCutPanel(_bg, Vec2::ZERO, _size, fill, edge);
         _bg->drawSolidRect(Vec2(10.0f, 12.0f), Vec2(13.0f, _size.height - 12.0f),
@@ -185,6 +221,7 @@ private:
     UIKit::ButtonStyle _style = UIKit::ButtonStyle::Secondary;
     bool _hovered = false;
     bool _pressed = false;
+    bool _enabled = true;
     std::function<void()> _onClick;
 };
 
@@ -232,6 +269,12 @@ Node* textButton(const std::string& text,
 void setButtonText(Node* button, const std::string& text) {
     if (auto* btn = dynamic_cast<TextButton*>(button)) {
         btn->setText(text);
+    }
+}
+
+void setButtonEnabled(Node* button, bool enabled) {
+    if (auto* btn = dynamic_cast<TextButton*>(button)) {
+        btn->setEnabled(enabled);
     }
 }
 

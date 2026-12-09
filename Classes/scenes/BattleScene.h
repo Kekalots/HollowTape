@@ -41,6 +41,12 @@ struct PlayerView {
     cocos2d::Label* hpText = nullptr;
     // 掉血时整框泛红闪一下。
     cocos2d::Node* flash = nullptr;
+    // 倒下之后盖在整框上的暗罩。不直接给立绘 setColor：没有立绘时有剪影占位，
+    // 两条路都要变暗，一层罩子两边都管。
+    cocos2d::LayerColor* downVeil = nullptr;
+    // 暗罩之上那两个字。中央那句红字会淡出，框里这个不会 ——
+    // 任何时候看一眼角色框就知道他还站不站得住。
+    cocos2d::Label* downMark = nullptr;
 };
 
 class BattleScene : public cocos2d::Scene {
@@ -79,6 +85,8 @@ private:
     void onEndTurn();
     void onRetreatClicked();
     void playEvents();
+    // 联机里自己倒下：红字提示一次（随后淡出），并把整条操作链关掉。
+    void showPlayerDown();
     void floatText(const std::string& text,
                    const cocos2d::Vec2& pos,
                    const cocos2d::Color3B& color,
@@ -126,6 +134,9 @@ private:
     cocos2d::Node* _endTurnButton = nullptr;
     // 联机时显示对方 HP / 状态的一行字。
     cocos2d::Label* _allyLabel = nullptr;
+    // 「你已倒下 · 队友仍在战斗」。只在联机里弹出一次，然后自己淡出。
+    cocos2d::Label* _downLabel = nullptr;
+    bool _downShown = false;
 
     std::vector<FoeView> _foeViews;
     PlayerView _player;

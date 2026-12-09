@@ -883,13 +883,22 @@ bool Battle::hasEndedTurn(int playerIndex) const {
     if (playerIndex < 0 || playerIndex >= static_cast<int>(_endedThisRound.size())) {
         return true;   // 下标非法当作「已经收手」，免得调用方误判成能出牌
     }
+    // 倒下的人等同于「这一轮已经收手」：他没有牌可出，也不该挡住另一个人
+    // 结束回合 —— 否则双人里队友一死，活着那个点结束就永远推不进敌人回合。
+    if (_players[playerIndex].hp <= 0) {
+        return true;
+    }
     return _endedThisRound[playerIndex] != 0;
 }
 
 void Battle::endTurnTrueDamage() {
     // 每个玩家的狮耶各结算一次（双人合作时两边可能各带一只）。
+    // 倒下的人不再结算：他的回合已经不存在了，遗物不该替他继续打伤害。
     for (std::size_t pi = 0; pi < _players.size(); ++pi) {
         const PlayerState& p = _players[pi];
+        if (p.hp <= 0) {
+            continue;
+        }
         if (p.mods.endTurnTrue <= 0) {
             continue;
         }
@@ -912,10 +921,21 @@ void Battle::endTurnTrueDamage() {
 }
 
 bool Battle::over() const {
+    return defeated() || won();
+}
+
+bool Battle::won() const {
+    // 先确认还有人站着，再看敌人。顺序无所谓，写在一起只是为了读起来顺：
+    // 「人都倒了」在这种局面下不可能算赢，哪怕怪也被同归于尽了。
+    bool anyAlive = false;
     for (const PlayerState& p : _players) {
-        if (p.hp <= 0) {
-            return true;
+        if (p.hp > 0) {
+            anyAlive = true;
+            break;
         }
+    }
+    if (!anyAlive) {
+        return false;
     }
     for (const EnemyState& foe : _enemies) {
         if (foe.alive) {
@@ -925,14 +945,9 @@ bool Battle::over() const {
     return true;
 }
 
-bool Battle::won() const {
+bool Battle::defeated() const {
     for (const PlayerState& p : _players) {
-        if (p.hp <= 0) {
-            return false;
-        }
-    }
-    for (const EnemyState& foe : _enemies) {
-        if (foe.alive) {
+        if (p.hp > 0) {
             return false;
         }
     }

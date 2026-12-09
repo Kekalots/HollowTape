@@ -27,6 +27,12 @@ cocos2d::Node* textButton(const std::string& text,
 // 改按钮上的文字。用于「开始新的深潜」→「确认放弃当前进度」这种二次确认。
 void setButtonText(cocos2d::Node* button, const std::string& text);
 
+// 启用 / 禁用按钮。禁用后底色转灰、文字转暗，按下也不再触发回调。
+//
+// 用它而不是 setOpacity：按钮底色是 DrawNode 画的，顶点色不受 Node::setOpacity
+// 影响，压不暗；只能换一套灰底重画。重复设同一个状态不会重绘。
+void setButtonEnabled(cocos2d::Node* button, bool enabled);
+
 void drawCutPanel(cocos2d::DrawNode* node,
                   const cocos2d::Vec2& origin,
                   const cocos2d::Size& size,
