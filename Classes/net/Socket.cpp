@@ -56,6 +56,17 @@ bool setNonBlocking(std::intptr_t fd, bool on) {
 #endif
 }
 
+// 帧头和负载分两次写入。小包不等待前一段的 ACK，避免每次访客确认额外等待。
+void enableNoDelay(std::intptr_t fd) {
+    const int on = 1;
+#ifdef _WIN32
+    ::setsockopt(static_cast<SOCKET>(fd), IPPROTO_TCP, TCP_NODELAY,
+                 reinterpret_cast<const char*>(&on), sizeof(on));
+#else
+    ::setsockopt(static_cast<int>(fd), IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+#endif
+}
+
 // connect 返回「进行中」的判定（非阻塞 socket 的正常表现）。
 bool isConnectInProgress() {
 #ifdef _WIN32
@@ -215,6 +226,7 @@ bool Socket::connect(const std::string& host, int port, std::string& err, int ti
     }
 
     setNonBlocking(raw, false);
+    enableNoDelay(raw);
     _fd = raw;
     _open = true;
     return true;
@@ -284,6 +296,7 @@ bool Socket::accept(Socket& out, std::string& err) {
 #endif
     out.close();
     out._fd = static_cast<std::intptr_t>(client);
+    enableNoDelay(out._fd);
     out._open = true;
     return true;
 }

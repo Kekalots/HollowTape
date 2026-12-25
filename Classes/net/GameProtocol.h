@@ -6,7 +6,7 @@
 // 数据流约定（确定性复刻模型，双方各自本地结算同一个 Battle）：
 //   host 建房 → guest 加入并发 Hello → host 回 HelloAck → 双方各自选角(CharacterPick)
 //   → 双方各自 Ready → host 发 StartBattle（含 seed + 双方牌组/遗物/血量 + 敌人阵容）
-//   → 双方轮流出牌(PlayCard)/结束回合(EndTurn)，动作双向复制，靠 Rng 确定性保持一致
+//   → 访客发请求，房主按处理顺序发回所有生效动作。TCP 保序，访客仅按此序列结算。
 //   → 战斗结束(本地都能算出，host 额外广播 BattleOver)。
 // 注意：StateSync 保留但当前未启用（确定性复刻不需要传状态快照）。
 
@@ -15,7 +15,7 @@
 namespace net {
 
 // 协议版本：结构不兼容时递增。
-constexpr int kProtocolVersion = 1;
+constexpr int kProtocolVersion = 2;
 
 enum class MsgType : int {
     // —— 房间阶段 ——
@@ -26,6 +26,8 @@ enum class MsgType : int {
     StartBattle = 5,  // host→guest：ints[0..]=BattleSetup 编码（见 CoopSession.h 的 encodeBattleSetup）
 
     // —— 战斗阶段 ——
+    // 下面两种动作最后一项是操作前的回合号。访客同一时间只允许一条待确认请求。
+    ActionRejected = 13, // host→guest：请求失效，不扣牌、不扣费
     PlayCard = 6,     // 双向：ints[0]=玩家下标(0=host,1=guest)；ints[1]=手牌下标；ints[2]=目标下标（无目标填 -1）
     EndTurn = 7,      // 双向：ints[0]=玩家下标
     StateSync = 8,    // host→guest：全量状态快照（预留，确定性复刻未启用）

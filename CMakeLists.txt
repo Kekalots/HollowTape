@@ -167,7 +167,15 @@ elseif(WINDOWS)
     cocos_copy_target_dll(${APP_NAME})
 endif()
 
-if(LINUX OR WINDOWS)
+if(WINDOWS)
+    # 每次构建都同步，包括只改资源、无需重新链接 EXE 的情况。
+    get_target_property(HT_BIN_ROOT ${APP_NAME} RUNTIME_OUTPUT_DIRECTORY)
+    add_custom_command(TARGET SYNC_RESOURCE-${APP_NAME} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" "-DHT_BIN=${HT_BIN_ROOT}/$<CONFIG>"
+                "-DHT_SDK=${COCOS2DX_ROOT_PATH}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/DeployWin32.cmake"
+        VERBATIM)
+elseif(LINUX)
     cocos_get_resource_path(APP_RES_DIR ${APP_NAME})
     cocos_copy_target_res(${APP_NAME} LINK_TO ${APP_RES_DIR} FOLDERS ${GAME_RES_FOLDER})
 endif()
@@ -192,3 +200,23 @@ set_target_properties(core_tests PROPERTIES
     CXX_STANDARD 17
     CXX_STANDARD_REQUIRED ON)
 
+if(WINDOWS)
+    file(GLOB NET_SOURCE CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Classes/net/*.cpp")
+    add_executable(coop_session_tests EXCLUDE_FROM_ALL tests/coop_session_test.cpp
+        Classes/coop/CoopSession.cpp ${NET_SOURCE} ${CORE_SOURCE})
+    target_include_directories(coop_session_tests PRIVATE Classes)
+    target_compile_features(coop_session_tests PRIVATE cxx_std_17)
+    target_link_libraries(coop_session_tests ws2_32)
+    if(MSVC)
+        target_compile_options(coop_session_tests PRIVATE /utf-8)
+    endif()
+    add_custom_target(ht_package
+        COMMAND "$<TARGET_FILE:core_tests>"
+        COMMAND "$<TARGET_FILE:coop_session_tests>"
+        COMMAND "${CMAKE_COMMAND}" "-DHT_BIN=$<TARGET_FILE_DIR:${APP_NAME}>"
+                "-DHT_SDK=${COCOS2DX_ROOT_PATH}" "-DHT_CONFIG=$<CONFIG>"
+                "-DHT_OUT=${CMAKE_BINARY_DIR}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/DeployWin32.cmake"
+        DEPENDS ${APP_NAME} core_tests coop_session_tests
+        VERBATIM)
+endif()

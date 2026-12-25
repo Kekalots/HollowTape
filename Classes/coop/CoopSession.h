@@ -1,7 +1,7 @@
 #pragma once
 
 // 双人合作会话：把 net::NetPeer 和 core::Battle 串成一条完整流程
-//   「建房/加入 → 选角色 → 双方准备 → 开局 → 轮流出牌 → 结束」。
+//   「建房/加入 → 选角色 → 双方准备 → 开局 → 同时出牌 → 结束」。
 //
 // 同步模型是「确定性复刻」：开局时把种子、双方牌组/遗物/血量、敌人阵容同步给
 // 对端，双方各自在本地构造一个一模一样的 ht::Battle；之后网络只复制动作
@@ -17,6 +17,7 @@
 #include "net/GameProtocol.h"
 #include "net/NetPeer.h"
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -88,10 +89,11 @@ public:
     int myPlayerIndex() const { return _role == Role::Host ? 0 : 1; }
     bool isMyTurn() const;
 
-    // 自己回合出牌/结束回合：先在本地 Battle 结算，再同步给对端。
-    // 不在自己回合时静默忽略。
-    void playCard(int handIndex, int targetIndex);
-    void endTurn();
+    // true 表示房主已执行或访客已提交。访客等待房主回传后才能继续操作。
+    bool playCard(int handIndex, int targetIndex);
+    bool endTurn();
+    bool actionPending() const { return _pending.type != 0; }
+    bool lastActionRejected() const { return _rejected; }
 
     // 主动离开：发 Bye 并关闭会话。
     void leave();
@@ -105,8 +107,10 @@ private:
     void onCharacterPick(const Message& msg);
     void onReady(const Message& msg);
     void onStartBattle(const Message& msg);
-    void onPlayCard(const Message& msg);
-    void onEndTurn(const Message& msg);
+    bool submit(Message msg);
+    bool applyAction(const Message& msg);
+    void onAction(const Message& msg);
+    void fail(const std::string& reason);
     void onBattleOver(const Message& msg);
     void onBye(const Message& msg);
 
@@ -130,6 +134,9 @@ private:
     bool _remoteReady = false;
     bool _helloSent = false;  // 访客只发一次 Hello，避免在等到 HelloAck 前重复发
 
+    Message _pending;
+    bool _rejected = false;
+    std::chrono::steady_clock::time_point _sentAt;
     std::unique_ptr<Battle> _battle;
 };
 

@@ -282,11 +282,8 @@ bool Battle::playCard(int handIndex, int targetIndex, int playerIndex) {
         return false;
     }
 
-    // 从这里往下全部按 _activePlayer 索引 —— 把「动作发起人」写进它，
-    // 出牌这条链路上的规则代码一行都不用改（事件归属、能量、手牌、流派强度都跟着走）。
-    _activePlayer = actor;
-
-    PlayerState& p = _players[_activePlayer];
+    // 拒绝过期目标或非法出牌时，连 activePlayer 也不能改变。
+    PlayerState& p = _players[actor];
 
     if (handIndex < 0 || handIndex >= static_cast<int>(p.hand.size())) {
         return false;
@@ -301,7 +298,7 @@ bool Battle::playCard(int handIndex, int targetIndex, int playerIndex) {
     // 非 X 费用走 effectiveCost：晦尽那种「本场每结算一次 -1 费」的牌，
     // 卡面写 4、这一局打到第三发时其实只要 1。判定只能有一个来源，
     // 否则手牌显示 3、实际扣 4 这种事迟早会发生。
-    const int cost = effectiveCost(card, _activePlayer);
+    const int cost = effectiveCost(card, actor);
     int paid = 0;
     if (card.cost == kCostX) {
         if (p.energy <= 0) {
@@ -329,6 +326,7 @@ bool Battle::playCard(int handIndex, int targetIndex, int playerIndex) {
         return false;
     }
 
+    _activePlayer = actor;
     pushEvent(EventType::Log, kPlayerTarget, 0, "打出 " + card.name);
 
     if (paid > 0) {

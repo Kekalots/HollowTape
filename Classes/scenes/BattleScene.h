@@ -81,6 +81,7 @@ private:
     void onCardClicked(int index);
     void onEnemyClicked(int index);
     void resolveCard(int handIndex, int target);
+    void presentCard(int handIndex, const std::string& playedId, ht::Keyword playedKeyword);
     void cancelTargeting();
     void onEndTurn();
     void onRetreatClicked();
@@ -111,6 +112,10 @@ private:
 
     // 正在等待选择目标的手牌下标，-1 表示不在选目标状态。
     int _pendingCard = -1;
+    // 访客收到确认时手牌可能已经换位，保留出手时的动画、音效信息。
+    int _submittedIndex = -1;
+    std::string _submittedId;
+    ht::Keyword _submittedKeyword = ht::Keyword::None;
     float _handScale = 1.0f;
 
     cocos2d::Size _visible;

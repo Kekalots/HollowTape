@@ -7,9 +7,6 @@ namespace coop {
 
 namespace {
 
-// 对端的玩家下标：host=0、guest=1，互为 1-自己。
-int remoteIndex(int mine) { return 1 - mine; }
-
 // 联机敌人血量倍数。两个人打，敌方血量按人头放大 —— 见 buildBattle。
 constexpr int kCoopHpScale = 2;
 
@@ -54,7 +51,7 @@ bool decodeBattleSetup(const Message& m, BattleSetup* s) {
     if (hostDeckN < 0 || hostRelicN < 0 || guestDeckN < 0 || guestRelicN < 0) {
         return false;
     }
-    const int total = hostDeckN + hostRelicN + guestDeckN + guestRelicN;
+    const std::int64_t total = static_cast<std::int64_t>(hostDeckN) + hostRelicN + guestDeckN + guestRelicN;
     if (static_cast<int>(m.strs.size()) != 1 + total) {
         return false;
     }
@@ -101,16 +98,15 @@ CoopSession::~CoopSession() {
     leave();
 }
 
+void CoopSession::fail(const std::string& reason) {
+    _pending = Message{};
+    _failed = true;
+    _failureReason = reason;
+    _phase = Phase::Closed;
+}
+
 void CoopSession::update() {
     if (_failed || _phase == Phase::Closed) {
-        return;
-    }
-
-    // 底层连接崩了：直接结束会话。
-    if (_peer->state() == net::NetPeer::State::Dead) {
-        _failed = true;
-        _failureReason = _peer->error();
-        _phase = Phase::Closed;
         return;
     }
 
@@ -121,14 +117,22 @@ void CoopSession::update() {
         _peer->send(net::makeHello("guest", "coop"));
     }
 
-    // 把收到的消息一次性搬出来处理。
+    // 先读取连接状态再排空收件箱，避免 FIN 盖掉最后一个动作。
+    const bool disconnected = _peer->state() == net::NetPeer::State::Dead;
     std::vector<Message> msgs;
     _peer->poll(msgs);
     for (const Message& msg : msgs) {
         onMessage(msg);
         if (_failed || _phase == Phase::Closed) {
-            break;
+            return;
         }
+    }
+    if (_phase == Phase::Over) return;
+    if (disconnected) {
+        fail(_peer->error());
+    } else if (actionPending() && std::chrono::steady_clock::now() - _sentAt >
+                                      std::chrono::seconds(10)) {
+        fail("房主确认超时，请重新加入");
     }
 }
 
@@ -150,10 +154,16 @@ void CoopSession::onMessage(const Message& msg) {
             onStartBattle(msg);
             break;
         case net::MsgType::PlayCard:
-            onPlayCard(msg);
-            break;
         case net::MsgType::EndTurn:
-            onEndTurn(msg);
+            onAction(msg);
+            break;
+        case net::MsgType::ActionRejected:
+            if (_role != Role::Guest || !actionPending()) {
+                fail("无对应的联机请求");
+                return;
+            }
+            _pending = Message{};
+            _rejected = true;
             break;
         case net::MsgType::BattleOver:
             onBattleOver(msg);
@@ -171,13 +181,12 @@ void CoopSession::onHello(const Message& msg) {
     if (_role != Role::Host) {
         return;
     }
+    // 即使版本不匹配，也让旧访客收到版本号并退出等待。
+    _peer->send(net::makeHelloAck());
     if (msg.intAt(0) != net::kProtocolVersion) {
-        _failed = true;
-        _failureReason = "协议版本不一致";
-        _phase = Phase::Closed;
+        fail("联机版本不一致，请双方使用同一份新版游戏包");
         return;
     }
-    _peer->send(net::makeHelloAck());
     if (_phase == Phase::Waiting) {
         _phase = Phase::Connected;
     }
@@ -189,9 +198,7 @@ void CoopSession::onHelloAck(const Message& msg) {
         return;
     }
     if (msg.intAt(0) != net::kProtocolVersion) {
-        _failed = true;
-        _failureReason = "协议版本不一致";
-        _phase = Phase::Closed;
+        fail("联机版本不一致，请双方使用同一份新版游戏包");
         return;
     }
     if (_phase == Phase::Waiting) {
@@ -231,64 +238,80 @@ void CoopSession::onReady(const Message& msg) {
 
 void CoopSession::onStartBattle(const Message& msg) {
     // 只有 guest 会收到开局指令。
-    if (_role != Role::Guest) {
+    if (_role != Role::Guest || _phase != Phase::Ready) {
         return;
     }
     BattleSetup setup;
-    if (!decodeBattleSetup(msg, &setup)) {
-        _failed = true;
-        _failureReason = "开局配置解析失败";
-        _phase = Phase::Closed;
+    if (!decodeBattleSetup(msg, &setup) || setup.nodeIndex < 0 ||
+        setup.nodeIndex >= static_cast<int>(mapNodes().size()) ||
+        mapNodes()[setup.nodeIndex].foes.empty()) {
+        fail("开局配置解析失败");
         return;
     }
     buildBattle(setup);
 }
 
-void CoopSession::onPlayCard(const Message& msg) {
-    if (_phase != Phase::Playing || !_battle) {
-        return;
+// 两端共用这一条校验路径。房主可以拒绝请求，访客不能自行跳过已确认动作。
+bool CoopSession::applyAction(const Message& msg) {
+    const int actor = msg.intAt(0);
+    if (msg.ints.back() != _battle->turn() || _battle->playerHp(actor) <= 0 ||
+        _battle->hasEndedTurn(actor) || _battle->over()) {
+        return false;
     }
-    // 动作必须来自对端（playerIndex == 对端下标），否则是协议乱序。
-    if (msg.intAt(0) != remoteIndex(myPlayerIndex())) {
-        _failed = true;
-        _failureReason = "出牌动作的玩家下标不一致";
-        _phase = Phase::Closed;
-        return;
+    if (msg.type == static_cast<int>(net::MsgType::PlayCard)) {
+        return _battle->playCard(msg.intAt(1), msg.intAt(2), actor);
     }
-    _battle->playCard(msg.intAt(1), msg.intAt(2), msg.intAt(0));
-    checkBattleOver();
+    _battle->endTurn(actor);
+    return true;
 }
 
-void CoopSession::onEndTurn(const Message& msg) {
-    if (_phase != Phase::Playing || !_battle) {
+void CoopSession::onAction(const Message& msg) {
+    // 最后一击之后在途的访客请求由终局动作自动取消。
+    if (_phase == Phase::Over && _role == Role::Host) return;
+    const bool card = msg.type == static_cast<int>(net::MsgType::PlayCard);
+    const int actor = msg.intAt(0);
+    if (_phase != Phase::Playing || !_battle || msg.ints.size() != (card ? 4u : 2u) ||
+        (actor != 0 && actor != 1) || (_role == Role::Host && actor != 1)) {
+        fail("联机动作格式或玩家不一致");
         return;
     }
-    if (msg.intAt(0) != remoteIndex(myPlayerIndex())) {
-        _failed = true;
-        _failureReason = "结束回合的玩家下标不一致";
-        _phase = Phase::Closed;
-        return;
+    if (_role == Role::Host) {
+        if (!applyAction(msg)) {
+            Message rejected;
+            rejected.type = static_cast<int>(net::MsgType::ActionRejected);
+            _peer->send(rejected);
+            return;
+        }
+        _peer->send(msg);
+    } else {
+        if (actor == 1 && (_pending.type != msg.type || _pending.ints != msg.ints)) {
+            fail("房主确认与请求不一致");
+            return;
+        }
+        if (!applyAction(msg)) {
+            fail("无法重放房主动作，请检查双方版本");
+            return;
+        }
+        if (actor == 1) _pending = Message{};
     }
-    _battle->endTurn(msg.intAt(0));
     checkBattleOver();
 }
 
 void CoopSession::onBattleOver(const Message& msg) {
-    // 双方本地都能算出胜负；这条只是 host 的权威确认，guest 据此收尾。
-    if (_phase == Phase::Playing) {
-        _phase = Phase::Over;
+    if (_role != Role::Guest || _phase != Phase::Over || !_battle ||
+        msg.ints.size() != 1 || msg.intAt(0) != static_cast<int>(_battle->won())) {
+        fail("联机结算结果不一致");
     }
 }
 
-void CoopSession::onBye(const Message& msg) {
-    _phase = Phase::Closed;
+void CoopSession::onBye(const Message&) {
+    if (_phase != Phase::Over) fail("队友已离开房间");
 }
 
 void CoopSession::pickCharacter(CharacterId ch) {
     _myChar = ch;
-    // 只要底层 socket 已连上就发。TCP 保序：Hello 一定先于 CharacterPick 到达，
-    // 对端处理时已经完成握手进入大厅，不会丢失这条选人。
-    if (_peer->connected()) {
+    // 握手前的操作由 announceMyState 补发。
+    if (_phase == Phase::Connected || _phase == Phase::Ready) {
         _peer->send(net::makeCharacterPick(static_cast<int>(ch)));
     }
 }
@@ -298,32 +321,39 @@ void CoopSession::setReady() {
     if (_phase == Phase::Connected) {
         _phase = Phase::Ready;
     }
-    if (_peer->connected()) {
+    if (_phase == Phase::Connected || _phase == Phase::Ready) {
         _peer->send(net::makeReady());
     }
 }
 
-void CoopSession::playCard(int handIndex, int targetIndex) {
-    if (_phase != Phase::Playing || !_battle || !isMyTurn()) {
-        return;
+bool CoopSession::submit(Message msg) {
+    if (!isMyTurn()) return false;
+    msg.ints.push_back(_battle->turn());
+    if (_role == Role::Host) {
+        if (!applyAction(msg)) return false;
+    } else {
+        _pending = msg;
+        _rejected = false;
+        _sentAt = std::chrono::steady_clock::now();
     }
-    if (!_battle->playCard(handIndex, targetIndex, myPlayerIndex())) {
-        return;  // 本地结算失败（费用不够/下标非法）不广播。
+    if (!_peer->send(msg)) {
+        fail("联机动作发送失败");
+        return false;
     }
-    _peer->send(net::makePlayCard(myPlayerIndex(), handIndex, targetIndex));
-    checkBattleOver();
+    if (_role == Role::Host) checkBattleOver();
+    return true;
 }
 
-void CoopSession::endTurn() {
-    if (_phase != Phase::Playing || !_battle || !isMyTurn()) {
-        return;
-    }
-    _battle->endTurn(myPlayerIndex());
-    _peer->send(net::makeEndTurn(myPlayerIndex()));
-    checkBattleOver();
+bool CoopSession::playCard(int handIndex, int targetIndex) {
+    return submit(net::makePlayCard(myPlayerIndex(), handIndex, targetIndex));
+}
+
+bool CoopSession::endTurn() {
+    return submit(net::makeEndTurn(myPlayerIndex()));
 }
 
 void CoopSession::leave() {
+    _pending = Message{};
     if (_peer && _phase != Phase::Closed) {
         if (_peer->connected()) {
             _peer->send(net::makeBye());
@@ -335,7 +365,7 @@ void CoopSession::leave() {
 bool CoopSession::isMyTurn() const {
     // 双人回合模型是「同时」：没有「轮到谁」，只有「我这一轮收手了没有」。
     // 活着、还没点结束回合，就随时可以出牌 —— 和队友出没出过牌无关。
-    if (!_battle || _phase != Phase::Playing) {
+    if (!_battle || _phase != Phase::Playing || actionPending()) {
         return false;
     }
     const int me = myPlayerIndex();
@@ -368,6 +398,10 @@ void CoopSession::buildBattle(const BattleSetup& s) {
 
 void CoopSession::checkBattleOver() {
     if (_phase == Phase::Playing && _battle && _battle->over()) {
+        if (actionPending()) {
+            _pending = Message{};
+            _rejected = true;
+        }
         _phase = Phase::Over;
         // host 广播权威结果；guest 本地也早就算出，收到只是冗余确认。
         if (_role == Role::Host) {
@@ -380,13 +414,15 @@ bool CoopSession::hostStartBattle(const BattleSetup& setup) {
     if (_role != Role::Host || !_peer->connected()) {
         return false;
     }
-    if (_phase == Phase::Playing || _phase == Phase::Over) {
+    if (_phase != Phase::Ready || setup.nodeIndex < 0 ||
+        setup.nodeIndex >= static_cast<int>(mapNodes().size()) ||
+        mapNodes()[setup.nodeIndex].foes.empty()) {
         return false;
     }
     if (!_myReady || !_remoteReady) {
         return false;
     }
-    _peer->send(encodeBattleSetup(setup));
+    if (!_peer->send(encodeBattleSetup(setup))) return false;
     buildBattle(setup);
     return true;
 }

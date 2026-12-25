@@ -70,6 +70,12 @@ static bool battlesEqual(const Battle& a, const Battle& b) {
         if (a.playerBlock(p) != b.playerBlock(p)) {
             return false;
         }
+        if (a.hasEndedTurn(p) != b.hasEndedTurn(p) ||
+            a.drawPileSize(p) != b.drawPileSize(p) || a.discardPileSize(p) != b.discardPileSize(p) ||
+            a.hand(p).size() != b.hand(p).size()) return false;
+        for (std::size_t i = 0; i < a.hand(p).size(); ++i) {
+            if (a.hand(p)[i].id != b.hand(p)[i].id) return false;
+        }
         if (a.energy(p) != b.energy(p)) {
             return false;
         }
@@ -84,11 +90,83 @@ static bool battlesEqual(const Battle& a, const Battle& b) {
         if (a.enemies()[i].block != b.enemies()[i].block) {
             return false;
         }
+        if (a.enemies()[i].stagger != b.enemies()[i].stagger ||
+            a.enemies()[i].ember != b.enemies()[i].ember ||
+            a.enemies()[i].stunTurns != b.enemies()[i].stunTurns) return false;
         if (a.enemies()[i].alive != b.enemies()[i].alive) {
             return false;
         }
     }
     return true;
+}
+
+// 不能固定睡 10ms 后比较，也不能在请求还未处理时因两端都没变就通过。
+static bool synced(CoopSession& host, CoopSession& guest) {
+    return pumpUntil(host, guest, [](CoopSession& h, CoopSession& g) {
+        return !g.actionPending() && h.phase() == g.phase() && h.battle() && g.battle() &&
+               battlesEqual(*h.battle(), *g.battle());
+    });
+}
+
+static void simultaneous() {
+    auto host = CoopSession::host(45679);
+    host->pickCharacter(CharacterId::Ye);
+    host->setReady();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50)); // 等监听线程启动
+    auto guest = CoopSession::join("127.0.0.1", 45679);
+    guest->pickCharacter(CharacterId::Liu);
+    guest->setReady();
+    if (!pumpUntil(*host, *guest, [](CoopSession& h, CoopSession& g) {
+        return h.remoteReady() && g.remoteReady() &&
+               h.phase() == CoopSession::Phase::Ready && g.phase() == h.phase();
+    })) {
+        check(false, "提前选人、准备后连入");
+        return;
+    }
+    BattleSetup setup;
+    setup.seed = 20261224u;
+    setup.nodeIndex = 0;
+    setup.hostMaxHp = 80;
+    setup.guestMaxHp = 70;
+    setup.hostDeck.assign(8, "quick_slash");
+    setup.guestDeck.assign(8, "liu_serve");
+    if (!host->hostStartBattle(setup) || !synced(*host, *guest)) {
+        check(false, "并发测试开局");
+        return;
+    }
+    auto& h = *host->battle();
+    auto& g = *guest->battle();
+    // 第一只敌人剩 6 HP 时，两人均未处理对方的最后一击。
+    for (int i = 0; i < 9; ++i) {
+        if (i == 6) {
+            const int turn = h.turn();
+            check(host->endTurn() && guest->endTurn(), "同时收手");
+            check(!guest->endTurn() && !guest->playCard(0, 0), "等待中拦截重复操作");
+            check(synced(*host, *guest) && h.turn() == turn + 1, "只推进一轮");
+        }
+        auto& actor = i % 2 == 0 ? *host : *guest;
+        check(actor.playCard(0, 0) && synced(*host, *guest), "正常动作同步");
+    }
+    check(h.enemies()[0].hp == 6, "剩余 6 HP");
+    const int energy = g.energy(1);
+    const auto cards = g.hand(1).size();
+    check(guest->playCard(0, 0) && guest->actionPending(), "提交访客请求");
+    check(g.energy(1) == energy && g.hand(1).size() == cards, "确认前不扣费");
+    check(host->playCard(0, 0) && synced(*host, *guest), "房主先击杀，两端一致");
+    check(guest->lastActionRejected() && !g.enemies()[0].alive &&
+          g.energy(1) == energy && g.hand(1).size() == cards, "拒绝过期目标，无副作用");
+    check(guest->playCard(0, 1) && synced(*host, *guest) && !guest->lastActionRejected() &&
+          g.energy(1) == energy - 1, "拒绝后能改选其他目标");
+
+    check(guest->endTurn(), "发送离开前的请求");
+    host->leave();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!guest->failed() && std::chrono::steady_clock::now() < deadline) {
+        guest->update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    check(guest->failed() && !guest->actionPending() &&
+          guest->phase() == CoopSession::Phase::Closed, "等待时房主离开，访客退出等待");
 }
 
 int main() {
@@ -132,6 +210,7 @@ int main() {
     // —— 3. 完整流程：握手 → 选角 → ready → 开局 → 打完 ——
     const int kPort = 45678;
     auto host = CoopSession::host(kPort);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
     auto guest = CoopSession::join("127.0.0.1", kPort);
 
     check(!host->failed() && !guest->failed(), "创建会话不立即失败");
@@ -189,34 +268,18 @@ int main() {
     // 轮流打，直到结束或步数上限。每步之后都校验双方状态一致。
     check(host->battle() != nullptr && guest->battle() != nullptr,
           "双方都有本地 Battle");
-    int guard = 0;
+    if (!host->battle() || !guest->battle()) return 1;
     bool consistent = true;
-    while (guard++ < 400) {
-        // 先泵，让双方追上。
-        for (int i = 0; i < 10; ++i) {
-            host->update();
-            guest->update();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        if (host->failed() || guest->failed()) {
-            break;
-        }
-        if (!host->battle() || !guest->battle()) {
-            continue;
-        }
-        if (!battlesEqual(*host->battle(), *guest->battle())) {
+    for (int guard = 0; guard < 400 && !host->battle()->over(); ++guard) {
+        auto& actor = host->isMyTurn() ? *host : *guest;
+        actor.playCard(0, host->battle()->firstAliveEnemy());
+        if (!synced(*host, *guest)) {
             consistent = false;
             break;
         }
-        if (host->battle()->over() && guest->battle()->over()) {
+        if (actor.isMyTurn() && (!actor.endTurn() || !synced(*host, *guest))) {
+            consistent = false;
             break;
-        }
-        if (host->isMyTurn()) {
-            host->playCard(0, 0);
-            host->endTurn();
-        } else if (guest->isMyTurn()) {
-            guest->playCard(0, 0);
-            guest->endTurn();
         }
     }
     check(consistent, "整场战斗双方状态逐字段一致");
@@ -234,6 +297,7 @@ int main() {
           }),
           "leave 后会话关闭");
 
+    simultaneous();
     std::printf(gFailures == 0 ? "ALL PASS\n" : "%d FAILED\n", gFailures);
     return gFailures == 0 ? 0 : 1;
 }

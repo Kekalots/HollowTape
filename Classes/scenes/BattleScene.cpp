@@ -170,7 +170,7 @@ bool BattleScene::initCoop() {
     // 战斗本体由会话持有，这里只借指针；撤离/结束时由 CoopContext 统一释放。
     _battle = _session->battle();
     _myIndex = _session->myPlayerIndex();
-    AudioManager::playBgm(AudioManager::Bgm::Battle);
+    AudioManager::playBgm(AudioManager::Bgm::Boss);
     _nodeName = "联机合作";
 
     buildFrame();
@@ -190,6 +190,8 @@ void BattleScene::update(float dt) {
         return;
     }
 
+    const int turnBefore = _battle->turn();
+    const bool wasPending = _session->actionPending();
     _session->update();
 
     if (_session->failed()) {
@@ -210,17 +212,35 @@ void BattleScene::update(float dt) {
         return;
     }
 
-    if (_session->phase() == ht::coop::CoopSession::Phase::Over) {
-        finishBattle();
-        return;
+    const bool answered = wasPending && !_session->actionPending();
+    if (answered) {
+        const int index = _submittedIndex;
+        _submittedIndex = -1;
+        if (_session->lastActionRejected()) {
+            if (!_battle->over()) {
+                AudioManager::playError();
+                floatText("操作已失效，请重试", _center, Color3B(255, 190, 120), 0, 0.5f);
+            }
+        } else if (index >= 0) {
+            presentCard(index, _submittedId, _submittedKeyword);
+            return;
+        } else {
+            AudioManager::playCardDiscard();
+        }
     }
+    if (_battle->turn() != turnBefore) AudioManager::playEnemy();
 
-    // 对端动作已在本机 Battle 结算完毕，把新产生的事件放出来。
-    if (!_battle->events().empty()) {
+    // 先播放最后一击，再显示结算。收手和拒绝可能没有战斗事件。
+    if (answered || !_battle->events().empty() || _battle->over()) {
         playEvents();
         refreshStatus();
+        // 队友出牌时保留我已选中的牌，待选目标仍可重选。
+        if (answered || _battle->turn() != turnBefore || _battle->over() ||
+            _battle->playerHp(_myIndex) <= 0) {
+            _hintLabel->setVisible(false);
+            rebuildHand();
+        }
         refreshFoes();
-        rebuildHand();
         finishBattle();
     } else {
         refreshStatus();
@@ -818,7 +838,7 @@ void BattleScene::refreshStatus() {
     if (_session != nullptr) {
         // 联机里另一边是队友。isMyTurn() 在这套「同时出牌」的模型里读作
         // 「我这一轮还没收手」——已收手就是站在这里等队友打完。
-        const char* state = down ? "已倒下"
+        const char* state = down ? "已倒下" : _session->actionPending() ? "等待确认"
                                  : (_session->isMyTurn() ? "你的回合" : "等待队友");
         _turnLabel->setString(StringUtils::format("第 %d 回合　·　%s", _battle->turn(), state));
     } else if (down) {
@@ -834,10 +854,11 @@ void BattleScene::refreshStatus() {
             UIKit::setButtonText(_endTurnButton, "已倒下");
             UIKit::setButtonEnabled(_endTurnButton, false);
         } else {
-            UIKit::setButtonEnabled(_endTurnButton, true);
+            const bool pending = _session && _session->actionPending();
             const bool waiting = (_session != nullptr) && !_battle->over() &&
                                  _battle->hasEndedTurn(_myIndex);
-            UIKit::setButtonText(_endTurnButton, waiting ? "等待队友…" : "结束回合");
+            UIKit::setButtonEnabled(_endTurnButton, !waiting && !pending);
+            UIKit::setButtonText(_endTurnButton, pending ? "等待确认…" : waiting ? "等待队友…" : "结束回合");
         }
     }
 
@@ -1334,12 +1355,29 @@ void BattleScene::resolveCard(int handIndex, int target) {
         if (!_session->isMyTurn()) {
             return;
         }
-        _session->playCard(handIndex, target);
+        if (!_session->playCard(handIndex, target)) {
+            AudioManager::playError();
+            cancelTargeting();
+            return;
+        }
+        if (_session->actionPending()) {
+            _submittedIndex = handIndex;
+            _submittedId = playedId;
+            _submittedKeyword = playedKeyword;
+            cancelTargeting();
+            refreshStatus();
+            return;
+        }
     } else if (!_battle->playCard(handIndex, target)) {
         AudioManager::playError();
         return;
     }
 
+    presentCard(handIndex, playedId, playedKeyword);
+}
+
+void BattleScene::presentCard(int handIndex, const std::string& playedId,
+                              ht::Keyword playedKeyword) {
     // 出牌音效：三种流派各有专属音，基础牌用通用出牌音。
     // 「拨打用户即刻停机」是琉音的招牌终结牌，单独配一个挂断音。
     if (playedKeyword == ht::Keyword::Combo) {
@@ -1413,7 +1451,11 @@ void BattleScene::onEndTurn() {
             // 敌人才真的动。双人时我先收手、队友还在打，这一下只该有弃牌声。
             const int turnBefore = _battle->turn();
             if (_session != nullptr) {
-                _session->endTurn();
+                if (_ended || !_session->endTurn() || _session->actionPending()) {
+                    _busy = false;
+                    refreshStatus();
+                    return;
+                }
             } else {
                 _battle->endTurn();
             }
